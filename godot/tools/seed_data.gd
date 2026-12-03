@@ -680,7 +680,7 @@ func recipes() -> RecipeList:
 		["beacon+plasma", "Flare Beacon", 0x9fe8d0, "Exploding shells, and it buffs nearby towers like a Beacon."],
 		["beacon+tesla", "Storm Banner", 0xa8e0ff, "Chain lightning, and it buffs nearby towers like a Beacon."],
 		["frost+laser", "Cryo Lance", 0xd0c8f0, "Chilling shots that slow their target and heat up the longer they stay on it."],
-		["frost+mortar", "Avalanche Mortar", 0xe0f0e8, "Long-range blasts that slow every enemy caught in them."],
+		["frost+mortar", "Avalanche Mortar", 0xe0f0e8, "Grows an ice boulder and lobs it high: it shatters into a heavy slow, and a snow wave rolls back up the path, pushing enemies back."],
 		["laser+mortar", "Solar Battery", 0xffc090, "Long-range blasts that grow stronger with each hit on the same target."],
 		["laser+plasma", "Fusion Torch", 0x7fe0c0, "Exploding shots that heat up the longer they hit the same enemy."],
 		["laser+tesla", "Arc Lance", 0xb0a8ff, "Chain lightning that heats up on its main target."],

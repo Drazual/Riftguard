@@ -133,6 +133,8 @@ var star := false # Starbolt: fast star bolts that burst on impact; every nova_e
 var star_n := 0 # Starbolt's shot count (every nova_every'th is a supernova)
 var nova_at := -99.0 # shot_at of Starbolt's last supernova (the board plays its supernova clip)
 var thunder := false # Thunder Battery: a long charge, then a very fast lightning ball into a big blast
+var ava := false # Avalanche Mortar: an ice boulder lobbed high; it shatters and a snow wave rolls back up the path
+var ava_roll := 0.0 # Rolling Avalanche: the snow wave rolls (1 + ava_roll)x as far and pushes (1 + 0.8 ava_roll)x as hard
 var lance_state := "" # "" (idle), "charge" (warming up, the first tick waits), "on" (the beam is held)
 var lance_wait := 0.0 # charge time left (game time: the clip plays at game speed, whatever speeds the tower up)
 ## Arcane sparks: after each tick's hit, up to spark_n enemies within spark_r of the target take spark_pct of it.

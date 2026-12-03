@@ -780,6 +780,7 @@ func _sync_merges(S: Run, speed: float, dt: float) -> void:
 	_sync_ion(S, speed, dt)
 	_sync_cryo(S, speed, dt)
 	_sync_thunder(S, speed, dt)
+	_sync_avalanche(S, speed, dt)
 	_sync_rime(S, speed, dt)
 	_sync_star(S, speed, dt)
 	# beams of towers that are gone (sold, merged on) or of a finished run fade out
@@ -959,6 +960,55 @@ func _sync_thunder(S: Run, speed: float, dt: float) -> void:
 			thunder_fx.blast(at, f.r, f.pw)
 	if thunder_fx != null and is_instance_valid(thunder_fx):
 		thunder_fx.tick(dt * speed)
+
+
+## Avalanche Mortar's frost charge, ice boulders, shatters and snow waves (the game's "ava_charge", "ava_boulder",
+## "ava_shatter" and "ava_wave" fx), drawn by one shared AvalancheMortarFX (its tower.json "fx") on top, in game time.
+## The wave follows the path itself (pos_at on each lane it rolls up), from the impact back toward spawn.
+var ava_fx: Node2D = null
+func _sync_avalanche(S: Run, speed: float, dt: float) -> void:
+	for f: Dictionary in S.fx:
+		if not (f.k in ["ava_charge", "ava_boulder", "ava_shatter", "ava_wave"]) or f.get("_b", false):
+			continue
+		f._b = true
+		var tw: Tower = f.tw
+		if ava_fx == null or not is_instance_valid(ava_fx):
+			ava_fx = _merge_fx_for(tw)
+		if ava_fx == null:
+			continue
+		var at := Vector2(f.get("x", tw.x), SY(f.get("y", tw.y)))
+		var spec := MergeArt.resolve(tw)
+		if f.k == "ava_charge":
+			# the frost streams start on the crown crystals' tips (tower.json "charge_tips", nodes that turn with the turret)
+			var tips: Array = spec.cfg.get("charge_tips", []) if not spec.is_empty() else []
+			var where := func():
+				if not S.towers.has(tw):
+					return null
+				var mz = merge_muzzle(tw)
+				if mz == null:
+					return null
+				var pts: Array[Vector2] = []
+				for n in tips:
+					var q = merge_point(tw, str(n))
+					if q != null:
+						pts.append(q)
+				return { at = mz, tips = pts }
+			ava_fx.charge(where, f.secs, f.pw)
+		elif f.k == "ava_boulder":
+			var mz = merge_muzzle(tw)
+			var lob := float(spec.cfg.get("lob_k", 0.45)) if not spec.is_empty() else 0.45
+			ava_fx.shoot(mz if mz != null else Vector2(tw.x, SY(tw.y) - 40), at, f.flight, f.pw, lob, Vector2(tw.x, SY(tw.y)))
+		elif f.k == "ava_shatter":
+			ava_fx.shatter(at, f.r, f.pw)
+		else:
+			for ln in f.lanes:
+				var lane := int(ln)
+				var point_at := func(d: float) -> Vector2:
+					var p: Vector2 = S.map.pos_at(maxf(0.0, d), lane)
+					return Vector2(p.x, SY(p.y))
+				ava_fx.wave(point_at, f.d0, f.len, f.spd, f.pw)
+	if ava_fx != null and is_instance_valid(ava_fx):
+		ava_fx.tick(dt * speed)
 
 
 ## Rime Cannon's ice-plasma balls, bursts and frozen patches (the game's "cryo_ball" and "cryo_burst" fx), drawn

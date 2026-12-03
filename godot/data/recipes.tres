@@ -180,7 +180,7 @@ script = ExtResource("1_qr0rf")
 key = "frost+mortar"
 name = "Avalanche Mortar"
 color = Color(0.8784314, 0.9411765, 0.9098039, 1)
-desc = "Long-range blasts that slow every enemy caught in them."
+desc = "Grows an ice boulder and lobs it high: it shatters into a heavy slow, and a snow wave rolls back up the path, pushing enemies back."
 
 [sub_resource type="Resource" id="Resource_l1lpg"]
 script = ExtResource("1_qr0rf")
