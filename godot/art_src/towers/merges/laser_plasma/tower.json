@@ -1,0 +1,45 @@
+{
+	"model": "fusion_torch.glb",
+	"yaw": "Turret",
+	"pitch": "Turret/Gun",
+	"anims": {
+		"idle": "idle",
+		"fire": "fire",
+		"spawn": "spawn",
+		"charge": "charge"
+	},
+	"muzzle": "Muzzle",
+	"buff_point": "BuffPoint",
+	"vent_tips": [
+		"VentTip0",
+		"VentTip1",
+		"VentTip2",
+		"VentTip3"
+	],
+	"accent_mask": "fusion_torch_accent_mask.png",
+	"accent_mask_b": "fusion_torch_accent_mask_b.png",
+	"recipe_color": "#7FE0C0",
+	"parents": [
+		"laser",
+		"plasma"
+	],
+	"aim": 0.06,
+	"dirs": 16,
+	"idle_frames": 12,
+	"idle_time": 4.0,
+	"beam": true,
+	"charge_time": 0.3,
+	"fire_time": 0.8,
+	"fire_loop": true,
+	"shot_time": 0.0,
+	"beam_fx": "fx/fusion_torch_beam.tscn",
+	"heat_script": "fx/fusion_torch_heat.gd",
+	"fx": "fx/fusion_torch_fx.tscn",
+	"size": 160,
+	"wide": 50,
+	"foot": [
+		80,
+		140
+	],
+	"out": "fusion_torch_3d"
+}

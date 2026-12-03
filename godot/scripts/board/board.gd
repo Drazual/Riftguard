@@ -783,6 +783,7 @@ func _sync_merges(S: Run, speed: float, dt: float) -> void:
 	_sync_avalanche(S, speed, dt)
 	_sync_rime(S, speed, dt)
 	_sync_star(S, speed, dt)
+	_sync_torch(S, speed, dt)
 	# beams of towers that are gone (sold, merged on) or of a finished run fade out
 	for t in lance_beams.keys():
 		if S.over or not S.towers.has(t) or not t.lance or t.get_meta("lance_f", -1) != frame_no:
@@ -815,7 +816,12 @@ func _sync_lance(S: Run, t: Tower, spec: Dictionary, speed: float, dt: float) ->
 	t.set_meta("lance_f", frame_no)
 	var art := _lance_art_of(spec)
 	var heat := game.lance_heat(t)
-	if art.heat:
+	if t.torch and art.heat:
+		# Fusion Torch: the rings stay white-hot a moment after the flare resets the heat, and the vents blast steam
+		var since := S.time - t.torch_flare_at
+		art.heat.apply(v.model, maxf(heat, 1.0 - since / 0.6))
+		art.heat.vent(v.model, heat, since, S.time)
+	elif art.heat:
 		art.heat.apply(v.model, heat)
 	var e = t.last_target
 	var alive: bool = e != null and not e.dead and S.enemies.has(e)
@@ -1116,6 +1122,45 @@ func _sync_star(S: Run, speed: float, dt: float) -> void:
 			star_fx.splash(Vector2(f.x, SY(f.y)), f.r, f.pw)
 	if star_fx != null and is_instance_valid(star_fx):
 		star_fx.tick(dt * speed)
+
+
+## Fusion Torch's pops, overheat flares and the burning plasma pools they leave (the game's "torch_pop" and
+## "torch_flare" fx), drawn by one shared FusionTorchFX (its tower.json "fx") on top, in game time. A pool whose zone
+## goes early (a reset) is put out at once.
+var torch_fx: Node2D = null
+var torch_pools := {} # pool id -> its zone Dictionary
+func _sync_torch(S: Run, speed: float, dt: float) -> void:
+	if S == null:
+		return
+	for f: Dictionary in S.fx:
+		if (f.k != "torch_pop" and f.k != "torch_flare") or f.get("_b", false):
+			continue
+		f._b = true
+		var tw: Tower = f.tw
+		if torch_fx == null or not is_instance_valid(torch_fx):
+			torch_fx = _merge_fx_for(tw)
+			torch_pools.clear()
+			if torch_fx != null:
+				torch_fx.set_ground(low) # the pools lie under the towers and enemies
+		if torch_fx == null:
+			continue
+		var at := Vector2(f.x, SY(f.y))
+		if f.k == "torch_pop":
+			torch_fx.pop(at, f.r, f.pw)
+		else:
+			torch_fx.flare(at, f.r, f.pw)
+			var z: Dictionary = f.zone
+			torch_pools[torch_fx.pool(at, z.r, z.t, f.pw)] = z
+	if torch_fx == null or not is_instance_valid(torch_fx):
+		return
+	for id in torch_pools.keys():
+		var z: Dictionary = torch_pools[id]
+		if z.t <= 0:
+			torch_pools.erase(id) # ran its time: the FX lets it cool on its own clock
+		elif not S.zones.has(z):
+			torch_fx.douse(id)
+			torch_pools.erase(id)
+	torch_fx.tick(dt * speed)
 
 
 ## The glow at Rimeshard's crystal tip (tower.json "heat_node", not keyed by any clip) builds up under sustained fire

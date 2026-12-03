@@ -194,7 +194,7 @@ script = ExtResource("1_qr0rf")
 key = "laser+plasma"
 name = "Fusion Torch"
 color = Color(0.49803922, 0.8784314, 0.7529412, 1)
-desc = "Exploding shots that heat up the longer they hit the same enemy."
+desc = "A thick plasma-torch beam that heats up on one enemy, popping small blasts. At full heat it vents and fires an overheat flare that leaves burning plasma, then heats up again."
 
 [sub_resource type="Resource" id="Resource_kxskh"]
 script = ExtResource("1_qr0rf")

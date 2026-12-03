@@ -672,6 +672,22 @@ const LANCE_CHARGE := 0.3
 const LANCE_SPARKS := 2
 const LANCE_SPARK_R := 90.0
 const LANCE_SPARK_PCT := 0.35
+## Fusion Torch (laser+plasma): Prism Lance's held beam (charge, then a tick every rate, heat on one target) as a thick
+## plasma torch. Every TORCH_POP_EVERY'th tick pops a small blast on the target; at full heat it fires one overheat
+## flare (a big blast that leaves a short burning plasma pool), then the heat resets and builds again.
+## SUGGESTED tuning (balanced in tests/fusion_torch.gd against the 2.6x merge DPS cap and Prism Lance).
+const TORCH_RATE := 1.5 # x the merged rate: slower, heavier ticks than Prism Lance's
+const TORCH_RAMP := 0.07 # +7% a tick on one enemy
+const TORCH_HEAT := 12.0 # ticks of heat to the flare (3.6 s on one enemy unupgraded)
+const TORCH_TRADE := 0.6 # x the capped damage (pops, the flare and the pool are paid for out of the beam)
+const TORCH_POP_EVERY := 4
+const TORCH_POP_PCT := 0.6 # of the tick, to everything in the pop's radius (the target too)
+const TORCH_POP_R := 0.5 # x the Plasma Cannon's splash it inherits (36..60 px)
+const TORCH_FLARE_MUL := 4.0 # x the full-heat tick, to everything in the flare's radius
+const TORCH_FLARE_R := 1.8 # x the pop radius
+const TORCH_POOL_R := 0.85 # x the pop radius
+const TORCH_POOL_T := 2.5
+const TORCH_POOL_DPS := 0.35 # x the tower's own damage per second, unheated and unbuffed (its own zones never stack)
 
 
 ## A merge tower drawn from its own model fires at the shot moment of its fire clip (tower.json "shot_time"), so a
@@ -1187,6 +1203,31 @@ func lance_sparks(t: Tower, target, d: float, hits: Array, aslow: float) -> void
 	fx_add({ k = "sparks", tw = t, x = target.x, y = target.y, e = target, to = near.duplicate(), heat = heat, t = 0.3, quiet = true })
 
 
+## Fusion Torch, after each beam tick's hit: every TORCH_POP_EVERY'th tick a small blast pops on the target; at full
+## heat the overheat flare (a big blast, and a burning plasma pool under it), then the heat resets. The board draws
+## them from the "torch_pop" and "torch_flare" fx and vents the model's steam (Tower.torch_flare_at).
+func torch_tick(t: Tower, target, d: float, aslow: float) -> void:
+	t.torch_n += 1
+	var pw := ion_power(d)
+	if t.stacks >= t.ramp_max:
+		var r := t.torch_r * TORCH_FLARE_R
+		for e in in_range(target.x, target.y, r):
+			apply_hit(t, e, d * TORCH_FLARE_MUL, false, aslow)
+		# the pool: one zone of this tower's (its own zones never stack on an enemy), from its plain damage per second
+		var z := zone({ x = target.x, y = target.y, r = t.torch_r * TORCH_POOL_R, t = TORCH_POOL_T,
+			dps = t.dmg * S.mod_tower_dmg / maxf(0.05, t.rate) * TORCH_POOL_DPS, color = col(0xff8a3d), src = t, quiet = true })
+		fx_add({ k = "torch_flare", tw = t, x = target.x, y = target.y, r = r, pw = pw * 1.3, zone = z, t = 0.8, quiet = true })
+		do_shake(0.006, 160)
+		sfx("boom")
+		t.stacks = 0.0
+		t.torch_n = 0
+		t.torch_flare_at = S.time
+	elif t.torch_n % TORCH_POP_EVERY == 0:
+		for e in in_range(target.x, target.y, t.torch_r):
+			apply_hit(t, e, d * TORCH_POP_PCT, false, aslow)
+		fx_add({ k = "torch_pop", tw = t, x = target.x, y = target.y, r = t.torch_r, pw = pw, t = 0.4, quiet = true })
+
+
 ## Ion Storm: at its fire clip's shot moment a shell leaves the barrel straight up, then falls on where the target
 ## will be (led along the path like the mortar's shells) and blasts there, throwing lightning outward. The board
 ## draws it from the "ion_shell" and "ion_blast" fx; the game owns the timing and the damage.
@@ -1541,6 +1582,8 @@ func _land(t: Tower, target, d: float, splash: float, big: bool, frz: bool, over
 		apply_hit(t, e, d, frz, aslow)
 		if over:
 			e.stun_t = maxf(e.stun_t, 0.5)
+	if t.torch and not fake:
+		torch_tick(t, target, d, aslow)
 	if t.lance and not fake:
 		lance_sparks(t, target, d, hits, aslow)
 	elif t.prism:
@@ -6056,6 +6099,17 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.spark_n = LANCE_SPARKS
 		m.spark_r = LANCE_SPARK_R
 		m.spark_pct = LANCE_SPARK_PCT
+	# Fusion Torch: the same held beam, slower heavier ticks; the Plasma Cannon's splash becomes its pop radius
+	if not m.is_super and m.type == "laser+plasma":
+		m.beam = true
+		m.lance = true
+		m.torch = true
+		m.ramp = TORCH_RAMP
+		m.ramp_max = TORCH_HEAT
+		m.spark_n = 0
+		m.rate *= TORCH_RATE
+		m.torch_r = clampf(m.splash * TORCH_POP_R, 36.0, 60.0)
+		m.splash = 0.0
 	# a hybrid fires normal shots, so the Razor Disc's cutting lives on as pierce
 	# (more with Long Flight), Searing Path carries over as a damage-taken amp on hit, and Heavy Edge as a boss bonus
 	if m.parents.has("disc"):
@@ -6073,6 +6127,8 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.dmg = dps_cap * m.rate
 	if m.ava:
 		m.dmg *= AVA_TRADE
+	if m.torch:
+		m.dmg *= TORCH_TRADE
 	if not m.dmg:
 		m.dmg = maxf(maxf(a.dmg, b.dmg), 10)
 	if m.chain:
