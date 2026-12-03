@@ -69,6 +69,9 @@ static func traits(g: Game, t: Tower) -> Array:
 		(", +%d from Prism Split" % int(round(t.prism))) if t.prism else "", pct(t.spark_pct)])
 	if t.rime: out.append("Volleys of %d ice shards, %s of the shot each. 5 rime freezes an enemy for 0.6s, then it shatters for %s and splinters into 3 nearby enemies." % [1 + int(t.multi), pct(g.rime_share(1 + int(t.multi))), pct(1.2)])
 	if t.cryo: out.append("Each burst leaves a frozen patch for 1.6s that slows by %s and deals %s of the shot per second, then shatters for %s." % [pct(t.slow), pct(0.2), pct(0.25)])
+	if t.ava: out.append("Grows an ice boulder and lobs it high; it shatters for a heavy %s slow, and a snow wave rolls %d px back up the path, pushing enemies back up to %d px (bosses barely) and slowing them." % [pct(g.AVA_SLOW), int(round(g.AVA_WAVE_LEN * (1 + t.ava_roll))), int(round(g.AVA_PUSH * (1 + 0.8 * t.ava_roll)))])
+	if t.torch: out.append("Every %dth tick pops a blast for %s of it within %s. At full heat it fires an overheat flare (%s of the tick within %s) that leaves burning plasma for %.1fs, then the heat resets." % [
+		Game.TORCH_POP_EVERY, pct(Game.TORCH_POP_PCT), f0(t.torch_r), pct(Game.TORCH_FLARE_MUL), f0(t.torch_r * Game.TORCH_FLARE_R), Game.TORCH_POOL_T])
 	if t.thunder: out.append("Its coils charge a ball of lightning, then fires it very fast into a big lightning blast (charges longer than other merges).")
 	if t.radial_chain and t.chain: out.append("Each blast throws lightning out to the %d nearest enemies it missed, for %s of the shot." % [int(t.chain), pct(t.chain_mul)])
 	if t.lob: out.append("Lobs shells up to %s away; they land a moment later.%s%s%s" % [f0(g.t_range(t)), (" A second shell follows for %s." % pct(t.salvo)) if t.salvo else "",

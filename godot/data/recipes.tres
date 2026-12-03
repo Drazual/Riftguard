@@ -180,7 +180,7 @@ script = ExtResource("1_qr0rf")
 key = "frost+mortar"
 name = "Avalanche Mortar"
 color = Color(0.8784314, 0.9411765, 0.9098039, 1)
-desc = "Long-range blasts that slow every enemy caught in them."
+desc = "Grows an ice boulder and lobs it high: it shatters into a heavy slow, and a snow wave rolls back up the path, pushing enemies back."
 
 [sub_resource type="Resource" id="Resource_l1lpg"]
 script = ExtResource("1_qr0rf")
@@ -194,7 +194,7 @@ script = ExtResource("1_qr0rf")
 key = "laser+plasma"
 name = "Fusion Torch"
 color = Color(0.49803922, 0.8784314, 0.7529412, 1)
-desc = "Exploding shots that heat up the longer they hit the same enemy."
+desc = "A thick plasma-torch beam that heats up on one enemy, popping small blasts. At full heat it vents and fires an overheat flare that leaves burning plasma, then heats up again."
 
 [sub_resource type="Resource" id="Resource_kxskh"]
 script = ExtResource("1_qr0rf")

@@ -1,0 +1,44 @@
+{
+	"model": "avalanche_mortar.glb",
+	"yaw": "Turret",
+	"pitch": "Turret/Gun",
+	"anims": {
+		"idle": "idle",
+		"fire": "fire",
+		"spawn": "spawn"
+	},
+	"muzzle": "Muzzle",
+	"buff_point": "BuffPoint",
+	"charge_tips": [
+		"CrysTip0",
+		"CrysTip1",
+		"CrysTip2",
+		"CrysTip3",
+		"CrysTip4"
+	],
+	"accent_mask": "avalanche_mortar_accent_mask.png",
+	"accent_mask_b": "avalanche_mortar_accent_mask_b.png",
+	"recipe_color": "#E0F0E8",
+	"parents": [
+		"frost",
+		"mortar"
+	],
+	"aim": 0.0,
+	"dirs": 16,
+	"idle_frames": 12,
+	"idle_time": 4.0,
+	"fire_frames": 15,
+	"fire_time": 1.5,
+	"shot_time": 1.05,
+	"lob_flight": 0.55,
+	"lob_speed": 900,
+	"lob_k": 0.45,
+	"fx": "fx/avalanche_mortar_fx.tscn",
+	"size": 160,
+	"wide": 56,
+	"foot": [
+		80,
+		140
+	],
+	"out": "avalanche_mortar_3d"
+}

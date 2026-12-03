@@ -132,7 +132,13 @@ var radial_chain := false # Ion Storm: its blast throws lightning outward to the
 var star := false # Starbolt: fast star bolts that burst on impact; every nova_every'th shot is a supernova
 var star_n := 0 # Starbolt's shot count (every nova_every'th is a supernova)
 var nova_at := -99.0 # shot_at of Starbolt's last supernova (the board plays its supernova clip)
+var torch := false # Fusion Torch: Prism Lance's held beam as a plasma torch: pops, and an overheat flare at full heat
+var torch_n := 0 # Fusion Torch's beam ticks since its last flare (every TORCH_POP_EVERY'th pops)
+var torch_r := 0.0 # Fusion Torch's pop radius (the flare's and the pool's scale with it)
+var torch_flare_at := -99.0 # S.time of its last overheat flare (the board vents the model's steam)
 var thunder := false # Thunder Battery: a long charge, then a very fast lightning ball into a big blast
+var ava := false # Avalanche Mortar: an ice boulder lobbed high; it shatters and a snow wave rolls back up the path
+var ava_roll := 0.0 # Rolling Avalanche: the snow wave rolls (1 + ava_roll)x as far and pushes (1 + 0.8 ava_roll)x as hard
 var lance_state := "" # "" (idle), "charge" (warming up, the first tick waits), "on" (the beam is held)
 var lance_wait := 0.0 # charge time left (game time: the clip plays at game speed, whatever speeds the tower up)
 ## Arcane sparks: after each tick's hit, up to spark_n enemies within spark_r of the target take spark_pct of it.

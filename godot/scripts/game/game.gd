@@ -672,6 +672,22 @@ const LANCE_CHARGE := 0.3
 const LANCE_SPARKS := 2
 const LANCE_SPARK_R := 90.0
 const LANCE_SPARK_PCT := 0.35
+## Fusion Torch (laser+plasma): Prism Lance's held beam (charge, then a tick every rate, heat on one target) as a thick
+## plasma torch. Every TORCH_POP_EVERY'th tick pops a small blast on the target; at full heat it fires one overheat
+## flare (a big blast that leaves a short burning plasma pool), then the heat resets and builds again.
+## SUGGESTED tuning (balanced in tests/fusion_torch.gd against the 2.6x merge DPS cap and Prism Lance).
+const TORCH_RATE := 1.5 # x the merged rate: slower, heavier ticks than Prism Lance's
+const TORCH_RAMP := 0.07 # +7% a tick on one enemy
+const TORCH_HEAT := 12.0 # ticks of heat to the flare (3.6 s on one enemy unupgraded)
+const TORCH_TRADE := 0.6 # x the capped damage (pops, the flare and the pool are paid for out of the beam)
+const TORCH_POP_EVERY := 4
+const TORCH_POP_PCT := 0.6 # of the tick, to everything in the pop's radius (the target too)
+const TORCH_POP_R := 0.5 # x the Plasma Cannon's splash it inherits (36..60 px)
+const TORCH_FLARE_MUL := 4.0 # x the full-heat tick, to everything in the flare's radius
+const TORCH_FLARE_R := 1.8 # x the pop radius
+const TORCH_POOL_R := 0.85 # x the pop radius
+const TORCH_POOL_T := 2.5
+const TORCH_POOL_DPS := 0.35 # x the tower's own damage per second, unheated and unbuffed (its own zones never stack)
 
 
 ## A merge tower drawn from its own model fires at the shot moment of its fire clip (tower.json "shot_time"), so a
@@ -1129,6 +1145,8 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 			# a merge model charges first: the shot leaves, and lands, at its fire clip's shot moment
 			if t.thunder and target == targets[0]:
 				fx_add({ k = "thunder_charge", tw = t, secs = lead, pw = ion_power(d), t = lead, quiet = true })
+			if t.ava and target == targets[0]:
+				fx_add({ k = "ava_charge", tw = t, secs = lead, pw = ion_power(d), t = lead, quiet = true })
 			later(lead, func():
 				if not S.towers.has(t):
 					return
@@ -1138,6 +1156,8 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 					cryo_ball(t, target, d, splash, big, frz, over, oc, aslow)
 				elif t.thunder and target is Enemy:
 					thunder_ball(t, target, d, splash, big, frz, over, oc, aslow)
+				elif t.ava and target is Enemy:
+					ava_boulder(t, target, d, splash, big, frz, over, oc, aslow)
 				elif t.rime and target is Enemy:
 					rime_shard(t, target, d, d / maxf(0.01, mult), splash, big, frz, over, oc, aslow)
 				elif t.star and target is Enemy:
@@ -1181,6 +1201,31 @@ func lance_sparks(t: Tower, target, d: float, hits: Array, aslow: float) -> void
 	for o in near:
 		apply_hit(t, o, d * t.spark_pct, false, aslow)
 	fx_add({ k = "sparks", tw = t, x = target.x, y = target.y, e = target, to = near.duplicate(), heat = heat, t = 0.3, quiet = true })
+
+
+## Fusion Torch, after each beam tick's hit: every TORCH_POP_EVERY'th tick a small blast pops on the target; at full
+## heat the overheat flare (a big blast, and a burning plasma pool under it), then the heat resets. The board draws
+## them from the "torch_pop" and "torch_flare" fx and vents the model's steam (Tower.torch_flare_at).
+func torch_tick(t: Tower, target, d: float, aslow: float) -> void:
+	t.torch_n += 1
+	var pw := ion_power(d)
+	if t.stacks >= t.ramp_max:
+		var r := t.torch_r * TORCH_FLARE_R
+		for e in in_range(target.x, target.y, r):
+			apply_hit(t, e, d * TORCH_FLARE_MUL, false, aslow)
+		# the pool: one zone of this tower's (its own zones never stack on an enemy), from its plain damage per second
+		var z := zone({ x = target.x, y = target.y, r = t.torch_r * TORCH_POOL_R, t = TORCH_POOL_T,
+			dps = t.dmg * S.mod_tower_dmg / maxf(0.05, t.rate) * TORCH_POOL_DPS, color = col(0xff8a3d), src = t, quiet = true })
+		fx_add({ k = "torch_flare", tw = t, x = target.x, y = target.y, r = r, pw = pw * 1.3, zone = z, t = 0.8, quiet = true })
+		do_shake(0.006, 160)
+		sfx("boom")
+		t.stacks = 0.0
+		t.torch_n = 0
+		t.torch_flare_at = S.time
+	elif t.torch_n % TORCH_POP_EVERY == 0:
+		for e in in_range(target.x, target.y, t.torch_r):
+			apply_hit(t, e, d * TORCH_POP_PCT, false, aslow)
+		fx_add({ k = "torch_pop", tw = t, x = target.x, y = target.y, r = t.torch_r, pw = pw, t = 0.4, quiet = true })
 
 
 ## Ion Storm: at its fire clip's shot moment a shell leaves the barrel straight up, then falls on where the target
@@ -1397,6 +1442,104 @@ func thunder_ball(t: Tower, e: Enemy, d: float, splash: float, big: bool, frz: b
 		do_shake(0.005, 120))
 
 
+## Avalanche Mortar: the crown crystals pour frost into the mouth while an ice boulder grows there for the whole fire
+## clip (its shot_time, 1.05 s unupgraded), then the mortar lobs it on a high, heavy arc (tower.json "lob_flight" +
+## distance / "lob_speed" seconds) at where the target will be (led like the mortar's shells). It shatters for the
+## splash (AVA_SPLASH x the merged splash) with a heavy slow on every hit, and a snow wave rolls back UP the path
+## from the impact toward spawn: AVA_WAVE_LEN px at AVA_WAVE_SPEED px/s. Every enemy the wave's front passes is pushed
+## back AVA_PUSH px (wearing off like spell pushes), and slowed; bosses are only nudged (AVA_BOSS_PUSH of it), and
+## anything that can't be pushed (anchored, the wave's fury, pushback_immune) is only slowed. Rolling Avalanche (its
+## own path, "avalanche") makes the wave longer and stronger. It trades damage for control: slower shots
+## (AVA_RATE), and AVA_TRADE x the capped damage. The board draws it from the "ava_charge", "ava_boulder",
+## "ava_shatter" and "ava_wave" fx; the game owns the timing, the damage and the pushes.
+## SUGGESTED tuning: everything below, and lob_flight / lob_speed / lob_k in tower.json.
+const AVA_RATE := 2.0 # x the merged rate (a long charge: 0.9 s -> 1.8 s at level 1)
+const AVA_SPLASH := 1.15 # x the merged splash (min 60 first)
+const AVA_TRADE := 0.8 # x the damage after the DPS cap: 80% of a plain merge's DPS, paid for the slow and the push
+const AVA_SLOW := 0.5 # the shatter's heavy slow (on top of Frost's own slow on the hit; the stronger one wins)
+const AVA_SLOW_T := 2.2
+const AVA_WAVE_LEN := 110.0 # px of path the wave rolls back over, x (1 + ava_roll)
+const AVA_WAVE_SPEED := 300.0
+const AVA_PUSH := 36.0 # px each enemy is pushed back, x (1 + 0.8 x ava_roll), worn like spell pushes
+const AVA_PUSH_T := 0.25 # the push plays out over this long
+const AVA_BOSS_PUSH := 0.15 # bosses: this share of the push, as a nudge
+const AVA_WAVE_SLOW := 0.3
+const AVA_WAVE_SLOW_T := 1.5
+func ava_boulder(t: Tower, e: Enemy, d: float, splash: float, big: bool, frz: bool, over: bool, oc: bool, aslow: float) -> void:
+	var base := maxf(0.2, cryo_cfg(t, "lob_flight", 0.55))
+	var speed := maxf(200.0, cryo_cfg(t, "lob_speed", 900.0))
+	var px := func(p: Vector2) -> float: return Vector2(p.x - t.x, (p.y - t.y) * 0.75).length()
+	var flight: float = base + px.call(e.pos()) / speed
+	var lead: float = 0.0 if e.dead or e.stun_t > 0 or e.blocked else e.speed * (1 - e.slow) * flight
+	var d0 := minf(S.map.path_len, e.d + lead)
+	var lane := e.lane
+	var p := pos_at(d0, lane)
+	flight = base + px.call(p) / speed
+	t.hit_at = p
+	var pw := ion_power(d) * (1.3 if big else 1.0)
+	fx_add({ k = "ava_boulder", tw = t, x = p.x, y = p.y, flight = flight, pw = pw, t = flight + 0.05, quiet = true })
+	later(flight, func():
+		if not S.towers.has(t):
+			return
+		_land(t, { x = p.x, y = p.y, d = -1.0, dead = false, fake = true }, d, splash, big, frz, over, oc, aslow, false)
+		for o in in_range(p.x, p.y, splash):
+			slow_enemy(o, AVA_SLOW, AVA_SLOW_T)
+		fx_add({ k = "ava_shatter", tw = t, x = p.x, y = p.y, r = splash, pw = pw, t = 0.6, quiet = true })
+		ava_wave(t, d0, lane, pw)
+		do_shake(0.006, 140))
+
+
+## Starts the snow wave from d0 on lane: it rolls back toward spawn (on every lane once it's behind the point where
+## the lanes join, if it started past it).
+func ava_wave(t: Tower, d0: float, lane: int, pw := 1.0) -> void:
+	var roll := maxf(0.0, t.ava_roll)
+	var length := AVA_WAVE_LEN * (1.0 + roll)
+	var w := { t = t, d0 = d0, lane = lane, front = d0, end = maxf(MapInfo.C, d0 - length), spd = AVA_WAVE_SPEED,
+		push = AVA_PUSH * (1.0 + 0.8 * roll), all = d0 >= S.map.merge_d and S.map.lane_count() > 1, hit = {} }
+	S.avalanches.append(w)
+	var lanes := [lane]
+	if w.all:
+		lanes = range(S.map.lane_count())
+	fx_add({ k = "ava_wave", tw = t, d0 = d0, lanes = lanes, len = d0 - w.end, spd = w.spd, pw = pw, t = (d0 - w.end) / w.spd + 0.4, quiet = true })
+
+
+func _avalanche_step(dt: float) -> void:
+	for w in S.avalanches:
+		var prev: float = w.front
+		w.front = maxf(w.end, w.front - w.spd * dt)
+		for e: Enemy in S.enemies:
+			if e.dead or w.hit.has(e) or e.d < MapInfo.C:
+				continue # (an enemy still walking in from off the map is out of reach)
+			if e.lane != w.lane and not w.all:
+				continue
+			if e.d > w.d0 + 12.0 or e.d < w.front - 6.0:
+				continue
+			w.hit[e] = true
+			ava_push(e, w.push)
+		w.done = w.front <= w.end and prev <= w.end
+	S.avalanches = S.avalanches.filter(func(w): return not w.done)
+
+
+## One enemy caught by the wave: pushed back along the path (worn off like a spell's push), bosses only nudged,
+## the unpushable just slowed.
+func ava_push(e: Enemy, push: float) -> void:
+	slow_enemy(e, AVA_WAVE_SLOW, AVA_WAVE_SLOW_T)
+	if S.time - e.push_at > R.push_wear_time:
+		e.push_n = 0
+	var amt := push * pow(R.push_wear, e.push_n)
+	if not e.pushback_immune:
+		e.push_n += 1
+		e.push_at = S.time
+		if not (e.push_t > 0):
+			e.push_spd = 0
+		e.push_t = maxf(e.push_t, AVA_PUSH_T)
+		e.push_spd = maxf(e.push_spd, amt / AVA_PUSH_T)
+	elif e.boss and not S.fury and not e.data.pushback_immune and not has_tough("anchored"):
+		e.push_n += 1
+		e.push_at = S.time
+		e.d = back_d(e, amt * AVA_BOSS_PUSH)
+
+
 ## Ion Storm's lightning: forks straight out from the blast to the nearest enemies it missed (no hop-to-hop and no
 ## falloff), out to the splash plus the chain's reach (145 px unupgraded), each for chain_mul of the shot (all of it with Tesla's Overcharge or chain_keep), with chain_blast and
 ## the Overload stun on each like a normal chain.
@@ -1431,7 +1574,7 @@ func _land(t: Tower, target, d: float, splash: float, big: bool, frz: bool, over
 	var h := S.hero
 	var fake: bool = target is Dictionary
 	var hits: Array = in_range(target.x, target.y, splash) if splash else ([] if fake else [target])
-	if splash and not t.radial_chain and not t.cryo and not t.star and not t.thunder:
+	if splash and not t.radial_chain and not t.cryo and not t.star and not t.thunder and not t.ava:
 		ring(target.x, target.y, splash, t.color, 0.25, big)
 	if splash and S.sig.get("plasma", false) and t.base_types().has("plasma"):
 		zone({ x = target.x, y = target.y, r = splash * 0.7, t = 2.0, dps = d * 0.25, color = col(0xff8a3d), src = t })
@@ -1439,6 +1582,8 @@ func _land(t: Tower, target, d: float, splash: float, big: bool, frz: bool, over
 		apply_hit(t, e, d, frz, aslow)
 		if over:
 			e.stun_t = maxf(e.stun_t, 0.5)
+	if t.torch and not fake:
+		torch_tick(t, target, d, aslow)
 	if t.lance and not fake:
 		lance_sparks(t, target, d, hits, aslow)
 	elif t.prism:
@@ -4206,6 +4351,8 @@ func update(dt: float) -> void:
 	S.coins = S.coins.filter(func(c): return not c.get("got", false))
 	if S.holes.size():
 		_holes_step(dt)
+	if S.avalanches.size():
+		_avalanche_step(dt)
 	if S.quest_drop != null and h.ko <= 0 and hyp(S.quest_drop.x - h.x, S.quest_drop.y - h.y) <= QUEST_PICKUP:
 		pick_up_quest()
 	for ec in S.echoes:
@@ -5795,7 +5942,7 @@ static func hash_str(s: String) -> int:
 func pick_fusions(tags: Array, seed: String, exclude: Array) -> Array:
 	var scored := []
 	for f in DB.fusions:
-		if exclude.has(f.id) or f.id == "splinter": # Splintering Volley is Rimeshard's own (added in try_merge)
+		if exclude.has(f.id) or f.id in ["splinter", "avalanche"]: # Rimeshard's and Avalanche Mortar's own (added in try_merge)
 			continue
 		var s := 0
 		for k in f.tags:
@@ -5885,6 +6032,11 @@ func try_merge(a: Tower, b: Tower) -> void:
 			var sv := fusion_by_id("splinter")
 			if sv and not m.fusions.has(sv):
 				m.fusions = m.fusions.slice(0, 4) + [sv]
+		if key == "frost+mortar":
+			# Avalanche Mortar always offers Rolling Avalanche (its own path: the snow wave grows)
+			var ra := fusion_by_id("avalanche")
+			if ra and not m.fusions.has(ra):
+				m.fusions = m.fusions.slice(0, 4) + [ra]
 		m.dmg = maxf(a.dmg, b.dmg) * 1.5
 		m.rate = minf(a.rate, b.rate)
 	_store_parent_colors(m, a, b)
@@ -5934,6 +6086,11 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.rate *= THUNDER_RATE
 		m.dmg *= THUNDER_DMG
 		m.splash = maxf(m.splash, 40.0) * THUNDER_SPLASH
+	# Avalanche Mortar charges longer and lands wider; it gives up some damage below for the slow and the snow wave
+	if not m.is_super and m.type == "frost+mortar":
+		m.ava = true
+		m.rate *= AVA_RATE
+		m.splash = maxf(m.splash, 60.0) * AVA_SPLASH
 	if not m.is_super and m.type == "arcane+laser":
 		m.beam = true
 		m.lance = true
@@ -5942,6 +6099,17 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.spark_n = LANCE_SPARKS
 		m.spark_r = LANCE_SPARK_R
 		m.spark_pct = LANCE_SPARK_PCT
+	# Fusion Torch: the same held beam, slower heavier ticks; the Plasma Cannon's splash becomes its pop radius
+	if not m.is_super and m.type == "laser+plasma":
+		m.beam = true
+		m.lance = true
+		m.torch = true
+		m.ramp = TORCH_RAMP
+		m.ramp_max = TORCH_HEAT
+		m.spark_n = 0
+		m.rate *= TORCH_RATE
+		m.torch_r = clampf(m.splash * TORCH_POP_R, 36.0, 60.0)
+		m.splash = 0.0
 	# a hybrid fires normal shots, so the Razor Disc's cutting lives on as pierce
 	# (more with Long Flight), Searing Path carries over as a damage-taken amp on hit, and Heavy Edge as a boss bonus
 	if m.parents.has("disc"):
@@ -5957,6 +6125,10 @@ func try_merge(a: Tower, b: Tower) -> void:
 	var dps_cap := (6.0 if m.is_super else 2.6) * maxf(a.dmg / a.rate, b.dmg / b.rate)
 	if m.dmg / m.rate > dps_cap:
 		m.dmg = dps_cap * m.rate
+	if m.ava:
+		m.dmg *= AVA_TRADE
+	if m.torch:
+		m.dmg *= TORCH_TRADE
 	if not m.dmg:
 		m.dmg = maxf(maxf(a.dmg, b.dmg), 10)
 	if m.chain:
