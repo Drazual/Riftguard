@@ -70,8 +70,10 @@ var ground_for = null
 var ground_anim: Array[Texture2D] = []
 var ground_anim_t := 0.0
 var ground_blend := ShaderMaterial.new()
-## Towers keep the 1x boards' chunky pixels on every map (see tower_pixel.gdshader); its block follows F.
+## Tower pictures drawn as clean pixel art on the map's own pixel grid (tower_pixel.gdshader), so they read like the
+## painted buildings at every zoom. map_px: render pixels per map pixel at zoom 1 (F / the map's art_scale).
 var tower_px := ShaderMaterial.new()
+var map_px := 1.0
 var frame_no := 0
 var tip_tower: Tower = null
 var ghost: AnimatedSprite2D = null # the tower being placed, on a free-build map
@@ -127,7 +129,6 @@ func _ready() -> void:
 	ground.scale = Vector2(1 / PX, 1 / PX)
 	ground_blend.shader = preload("res://scripts/board/ground_blend.gdshader")
 	tower_px.shader = preload("res://scripts/board/tower_pixel.gdshader")
-	tower_px.set_shader_parameter("block", float(F))
 	world.add_child(ground)
 	art_flat = Node2D.new()
 	world.add_child(art_flat)
@@ -423,6 +424,7 @@ func sync(dt: float) -> void:
 		viewport.canvas_transform = _view().translated(Vector2(randf_range(-a, a), randf_range(-a, a)))
 	else:
 		viewport.canvas_transform = _view()
+	_sync_tower_px()
 	var speed := 0.0
 	if S and not S.paused and not S.over:
 		speed = S.speed
@@ -596,8 +598,16 @@ func _sync_beacon(S: Run, t: Tower, speed: float) -> void:
 ## A tower rendered from 3D (TowerData.turret): its turret turns to the nearest facing toward its target (a beam's
 ## target, or where a cannon's last shot went), holds that facing when it has none, and plays its fire clip as it
 ## shoots.
-## Gives a tower's picture the 1x boards' chunky pixels (tower_px). `nearest` also samples it unsmoothed, as the
-## 1x boards draw plain sprite towers.
+## Tells the tower shaders where the map's pixel grid is this frame: one map pixel is map_px x zoom render pixels,
+## starting at the world's origin (where the map's art is laid out from), so tower pixels line up with the buildings'.
+func _sync_tower_px() -> void:
+	var v := viewport.canvas_transform
+	RenderingServer.global_shader_parameter_set("tower_px_block", map_px * v.get_scale().x)
+	RenderingServer.global_shader_parameter_set("tower_px_ofs", v.origin)
+
+
+## Gives a tower's picture the pixel-art finish on the map's grid (tower_px). `nearest` also samples it unsmoothed,
+## as the 1x boards draw plain sprite towers.
 func _pixelate(n: CanvasItem, nearest := false) -> void:
 	if n == null or n.material != null:
 		return
@@ -633,7 +643,7 @@ func _sync_turret(S: Run, t: Tower, d: TowerData, speed: float) -> void:
 	s.offset = -d.turret_foot + Vector2(0, FOOT / sc)
 	s.modulate = Color("#666677") if t.stun_t > 0 else (Color("#c9a8ff") if t.curse_t > 0 else Color.WHITE)
 	s.speed_scale = speed
-	PathTint.sprite(s, d, t, float(F)) # path colours on its accent zones, live as paths are bought
+	PathTint.sprite(s, d, t) # path colours on its accent zones, live as paths are bought
 	var face: int = s.get_meta("face")
 	# the beam's target, or else where the last shot went (a cannon has no held target)
 	var e = t.last_target
@@ -2773,6 +2783,7 @@ func bake_ground(m: MapInfo) -> void:
 		_build_art(m)
 		return
 	_set_res(1)
+	map_px = 1.0
 	ground.texture = ImageTexture.create_from_image(make_ground(m))
 	ground_anim.clear()
 	if m.scene and m.scene.backdrop and m.scene.backdrop_frames.size() > 1:
@@ -3019,7 +3030,6 @@ func _set_res(f: int) -> void:
 	if F == f and viewport.size == Vector2i(ART_W * f, ART_H * f):
 		return
 	F = f
-	tower_px.set_shader_parameter("block", float(F))
 	viewport.size = Vector2i(ART_W * F, ART_H * F)
 	bg.size = Vector2(ART_W * F, ART_H * F)
 	world.scale = Vector2(PX * F, PX * F)
@@ -3064,6 +3074,7 @@ func _build_art(m: MapInfo) -> void:
 	# a 1x pixel-art map is still drawn on the 2x board (each of its pixels as 2x2), so heroes, towers and effects
 	# keep their full detail instead of being squeezed onto the map's coarse pixels
 	_set_res(maxi(a, 2))
+	map_px = float(F) / a
 	var u := 1.0 / (PX * a) # world units per art pixel
 	var period: float = L.get("period", 4.0)
 	ground_anim.clear()
