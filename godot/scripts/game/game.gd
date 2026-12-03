@@ -6107,6 +6107,11 @@ func _sum(xs: Array) -> float:
 # ---------- player actions (mouse and keys) ----------
 func cell_at(x: float, y: float) -> Vector2i:
 	if free_build(): # the tower under the pointer, else the spot a new tower would stand on
+		if S.build != "": # placing: the open spot under the pointer wins over the tall body of a tower in front of it,
+			# so a spot boxed in by towers below and beside it (their bodies cover it on screen) can still be built on
+			var spot := snap_cell(x, y - FOOT_DY)
+			if tower_at(spot.x, spot.y) == null and S.map.build_code(cell_pos(spot.x, spot.y)) == 0:
+				return spot
 		var t := tower_body_at(x, y)
 		if t:
 			return Vector2i(t.c, t.r)
