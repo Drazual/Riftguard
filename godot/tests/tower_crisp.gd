@@ -14,6 +14,7 @@ func _ready() -> void:
 	get_tree().create_timer(90).timeout.connect(func(): print("CRISP TIMEOUT"); get_tree().quit(1))
 	seed(5)
 	Save.meta.secret_heroes = {}
+	Save.settings.style3d_test = false
 	for id in Menus.FIRST_TIPS:
 		Save.meta.tips[id] = true
 	var main: Main = (load("res://scenes/main.tscn") as PackedScene).instantiate()

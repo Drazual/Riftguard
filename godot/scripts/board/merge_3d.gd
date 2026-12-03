@@ -7,6 +7,11 @@ extends Node2D
 ## `fire` plays on every shot, and the two accent masks paint the parents' path colours onto it (docs/merge-art.md,
 ## the delivery's CLAUDE_NOTES.md): mask A is the first parent's paths, mask B the second's, R trim, G glow, B detail.
 ## Pure visuals: the game owns aiming, shooting and the colours.
+## Base turret towers draw through it too (Board._sync_turret_smooth), from their own art_src/towers/<folder>/tower.json,
+## so they turn to the exact angle of their target instead of snapping between baked facings. Their spec adds
+## "width" (board pixels the whole model shows across facing the camera, the baked sprite's tower.json "wide" at its
+## turret_scale) and "body" = null (no recipe tint); their tower.json's base_yaw, idle_make, muzzle_scale and
+## fire_times/fire_time are honoured the way tools/render_tower.gd bakes them.
 
 const PITCH := Hero3D.PITCH
 const Q := 2 # rendered at 2x board pixels, drawn at half size
@@ -44,6 +49,9 @@ void fragment() {
 	// a zone keeps a shade of the texel under it, so the paint still has the model's detail
 	float sh = 0.30 + 1.25 * dot(base, vec3(0.2126, 0.7152, 0.0722));
 	vec3 c = mix(base, base * recipe.rgb, body_mix);
+	// a zone colour's alpha says whether it is painted (a base tower's path not bought yet keeps the model's own)
+	a *= vec4(a_trim.a, a_glow.a, a_detail.a, 1.0);
+	b *= vec4(b_trim.a, b_glow.a, b_detail.a, 1.0);
 	c = mix(c, a_trim.rgb * sh, a.r);
 	c = mix(c, b_trim.rgb * sh, b.r);
 	c = mix(c, a_detail.rgb * sh, a.b);
@@ -92,6 +100,16 @@ var beam := false # tower.json "beam": a held beam (Prism Lance): charge, then f
 var charge := ""
 var tilt_aim := 0.0 # the Gun's rest pitch (tower.json "aim"); a beam tilts from it toward the target
 var driven := false # stepped by the board in game time (tick), not by the engine's clock
+var base_yaw := 0.0 # radians the whole model is turned (tower.json base_yaw); the turret's aim is turned back by it
+var muzzle_rest := Vector3.ONE
+var muzzle_scale := 1.0 # tower.json muzzle_scale: the Muzzle (and the effects under it) scaled up after every pose
+var made := {} # tower.json idle_make: node -> { scale: [lo, hi] } / { move: Vector3 }, played over idle_time
+var made_rest := {} # node -> [position, scale] at rest
+var idle_time := 2.4
+var idle_t := 0.0
+var fire_from := 0.0 # tower.json fire_times: where in the fire clip a shot starts, and how fast it plays
+var fire_speed := 1.0
+var lift := 0.0 # board pixels the picture is raised: a base turret's lowest pixel (not its centre) stands on its foot
 
 
 ## spec: MergeArt.resolve(t). False when the model does not load (the board keeps the plinth).
@@ -101,6 +119,8 @@ func setup(spec: Dictionary) -> bool:
 	if model == null:
 		return false
 	cfg = (spec.get("cfg", {}) as Dictionary).duplicate(true)
+	base_yaw = deg_to_rad(float(cfg.get("base_yaw", 0.0)))
+	model.rotation.y = base_yaw
 	var p := deg_to_rad(PITCH)
 	_upp = 1.8 * cos(p) / 26.0 # the heroes' scale: a 1.8 m hero is 26 board pixels tall
 	yaw_node = _node(str(cfg.get("yaw", "")), ["Yaw", "Turret"])
@@ -114,6 +134,11 @@ func setup(spec: Dictionary) -> bool:
 	var foot_w := maxf(rest.size.x, 0.2) if rest.size != Vector3.ZERO else maxf(full.size.x, 0.2)
 	var wide := float(cfg.get("wide", 52.0)) * TURRET_SCALE * float(spec.get("scale", 1.0))
 	var s := wide * _upp / foot_w
+	var ext := Vector3.ZERO
+	if spec.has("width"):
+		# a base turret: the whole model (turret facing the camera, the way it was baked) across `width` pixels
+		ext = _extent(model, p)
+		s = float(spec.width) * _upp / maxf(ext.x, 0.05)
 	model.scale = Vector3.ONE * s
 	var reach := 0.0
 	for x in [full.position.x, full.end.x]:
@@ -123,6 +148,7 @@ func setup(spec: Dictionary) -> bool:
 	var h := full.end.y * 1.2 # headroom over the top for effects that reach past the mesh (bolts, charge rings, recoil)
 	box = Vector2(ceilf(2 * reach * k + 10), ceilf((h * cos(p) + 2 * reach * sin(p)) * k + 10))
 	foot = Vector2(box.x / 2, box.y - reach * sin(p) * k - 5)
+	lift = ext.y * k
 	vp = SubViewport.new()
 	vp.size = Vector2i(box * Q)
 	vp.transparent_bg = true
@@ -149,13 +175,18 @@ func setup(spec: Dictionary) -> bool:
 	if pitch_node and cfg.has("aim"):
 		pitch_node.rotation.x = float(cfg.aim)
 		tilt_aim = float(cfg.aim)
+	if muzzle:
+		muzzle_rest = muzzle.scale
+		muzzle_scale = float(cfg.get("muzzle_scale", 1.0))
+	_arm_made()
 	_arm_clips()
+	_turn_now()
 	var pic := Sprite2D.new()
 	pic.name = "Pic"
 	pic.texture = vp.get_texture()
 	pic.centered = false
 	pic.scale = Vector2.ONE / Q
-	pic.position = -foot
+	pic.position = -foot - Vector2(0, lift)
 	pic.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(pic)
 	return true
@@ -176,6 +207,69 @@ func _node(path: String, names: Array) -> Node3D:
 		if f is Node3D:
 			return f
 	return null
+
+
+## How a model shows at rest with base_yaw applied, in its own unscaled units: [how wide it is across the screen,
+## how far its lowest point on the screen sits below its origin]. From the textured meshes' vertices (glows and
+## effects don't count, as for the footprint), the way the baker measures a turret's rendered silhouette.
+func _extent(root: Node3D, p: float) -> Vector3:
+	var lo := INF
+	var hi := -INF
+	var drop := 0.0
+	var turn := Basis(Vector3.UP, base_yaw)
+	for n in root.find_children("*", "MeshInstance3D", true, false):
+		var mi: MeshInstance3D = n
+		if mi.mesh == null:
+			continue
+		var m := mi.get_active_material(0) as StandardMaterial3D if mi.mesh.get_surface_count() > 0 else null
+		if m and m.albedo_texture == null:
+			continue
+		var xf := Transform3D.IDENTITY
+		var at: Node = mi
+		while at and at != root:
+			xf = (at as Node3D).transform * xf
+			at = at.get_parent()
+		xf = Transform3D(turn, Vector3.ZERO) * xf
+		for si in mi.mesh.get_surface_count():
+			var arr := mi.mesh.surface_get_arrays(si)
+			if arr.is_empty() or arr[Mesh.ARRAY_VERTEX] == null:
+				continue
+			for v: Vector3 in arr[Mesh.ARRAY_VERTEX]:
+				var w := xf * v
+				lo = minf(lo, w.x)
+				hi = maxf(hi, w.x)
+				drop = maxf(drop, w.z * sin(p) - w.y * cos(p)) # screen-down from the origin, the camera tilted p
+	return Vector3(hi - lo if hi > lo else 0.0, drop, 0.0)
+
+
+## tower.json idle_make: motion the baker adds to an idle that only turns the turret (a glow breathing, a bob).
+func _arm_made() -> void:
+	idle_time = float(cfg.get("idle_time", 2.4))
+	var mk = cfg.get("idle_make", {})
+	if not mk is Dictionary:
+		return
+	for path in mk:
+		var n := model.get_node_or_null(NodePath(str(path))) as Node3D
+		if n == null:
+			continue
+		var m: Dictionary = mk[path]
+		made[n] = m
+		made_rest[n] = [n.position, n.scale]
+
+
+## The made idle motion at idle_t (the same curves the baker keys: scale eases lo -> hi -> lo, a move bobs out and
+## back along a sine), on top of whatever the clips posed.
+func _apply_made() -> void:
+	if made.is_empty():
+		return
+	var ph := TAU * fmod(idle_t, idle_time) / idle_time
+	for n: Node3D in made:
+		var m: Dictionary = made[n]
+		if m.has("scale"):
+			n.scale = Vector3.ONE * lerpf(float(m.scale[0]), float(m.scale[1]), 0.5 - 0.5 * cos(ph))
+		if m.has("move"):
+			var r: Vector3 = made_rest[n][0]
+			n.position = r + Vector3(m.move[0], m.move[1], m.move[2]) * sin(ph)
 
 
 ## The model's mesh bounds at rest, in its own unscaled space. With skip set, parts under that node are left out.
@@ -265,6 +359,11 @@ func _arm_clips() -> void:
 		charge = ""
 	if beam and fire != "":
 		ap.get_animation(fire).loop_mode = Animation.LOOP_LINEAR
+	# tower.json fire_times: the baked fire frames run from the first time to the last over fire_time
+	var ft = cfg.get("fire_times", [])
+	if fire != "" and ft is Array and ft.size() > 1 and cfg.has("fire_time"):
+		fire_from = float(ft[0])
+		fire_speed = (float(ft[ft.size() - 1]) - fire_from) / maxf(float(cfg.fire_time), 0.01)
 	ap.animation_finished.connect(func(n: StringName):
 		# a beam's charge runs straight into its held fire loop (queue() isn't relied on: finished fires anyway)
 		if beam and String(n) == charge and fire != "":
@@ -333,7 +432,11 @@ func shoot(speed := 1.0, clip := "") -> void:
 			c = n
 	if ap and c != "":
 		ap.stop()
-		ap.play(c, -1, maxf(1.0, speed))
+		if c == fire and fire_from > 0.0:
+			ap.play(c, -1, maxf(1.0, speed) * fire_speed)
+			ap.seek(fire_from, true)
+		else:
+			ap.play(c, -1, maxf(1.0, speed))
 
 
 ## The beam warms up: the charge clip plays (once per lock; ticks and retargets don't restart it).
@@ -382,6 +485,7 @@ func tick(game_dt: float) -> void:
 			ap.speed_scale = 1.0
 	if ap and game_dt > 0:
 		ap.advance(game_dt)
+	idle_t += game_dt
 	_turn(game_dt)
 
 
@@ -389,7 +493,7 @@ func tick(game_dt: float) -> void:
 func muzzle_at() -> Vector2:
 	if muzzle == null or cam == null:
 		return Vector2.ZERO
-	return cam.unproject_position(muzzle.global_position) / Q - foot
+	return cam.unproject_position(muzzle.global_position) / Q - foot - Vector2(0, lift)
 
 
 ## Where any named node of the model shows (like muzzle_at), e.g. Thunder Battery's coil tips; null if it has none.
@@ -402,16 +506,28 @@ func point_at(path: String) -> Variant:
 	var n: Node3D = _points[path]
 	if n == null:
 		return null
-	return cam.unproject_position(n.global_position) / Q - foot
+	return cam.unproject_position(n.global_position) / Q - foot - Vector2(0, lift)
 
 
 func _process(dt: float) -> void:
 	if not driven:
+		idle_t += dt * (ap.speed_scale if ap else 1.0)
 		_turn(dt * (ap.speed_scale if ap else 1.0))
 
 
 func _turn(dt: float) -> void:
+	_apply_made()
+	if muzzle and muzzle_scale != 1.0:
+		muzzle.scale = muzzle_rest * muzzle_scale
 	if yaw_node == null or dt <= 0:
 		return
 	yaw = lerp_angle(yaw, want_yaw, 1.0 - exp(-10.0 * dt))
-	yaw_node.rotation.y = yaw
+	yaw_node.rotation.y = yaw - base_yaw
+
+
+## Snaps the turret to want_yaw at once (a new tower starts facing where it should, not turning into it).
+func _turn_now() -> void:
+	yaw = want_yaw
+	if yaw_node:
+		yaw_node.rotation.y = yaw - base_yaw
+	_apply_made()

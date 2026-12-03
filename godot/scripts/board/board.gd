@@ -428,7 +428,7 @@ func sync(dt: float) -> void:
 	var speed := 0.0
 	if S and not S.paused and not S.over:
 		speed = S.speed
-	_sync_towers(S, speed)
+	_sync_towers(S, speed, dt)
 	_sync_merges(S, speed, dt)
 	_sync_ghost(S)
 	_sync_hero(S, dt, speed)
@@ -504,7 +504,7 @@ func body_lift(e) -> float:
 	return e.r * 0.9 - 4 if e is Enemy else 12.0
 
 
-func _sync_towers(S: Run, speed: float) -> void:
+func _sync_towers(S: Run, speed: float, dt := 0.0) -> void:
 	if S == null or S.hero == null:
 		return
 	for t: Tower in S.towers:
@@ -512,7 +512,7 @@ func _sync_towers(S: Run, speed: float) -> void:
 			continue
 		var d: TowerData = DB.towers[t.type]
 		if d.turret != null:
-			_sync_turret(S, t, d, speed)
+			_sync_turret(S, t, d, speed, dt)
 			continue
 		if t.type == "beacon" and BEACON_VIEW.available():
 			_sync_beacon(S, t, speed)
@@ -616,9 +616,12 @@ func _pixelate(n: CanvasItem, nearest := false) -> void:
 		n.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 
 
-func _sync_turret(S: Run, t: Tower, d: TowerData, speed: float) -> void:
+func _sync_turret(S: Run, t: Tower, d: TowerData, speed: float, dt := 0.0) -> void:
 	if live and Live3D.tower_dir(d) != "":
 		_sync_turret_live(S, t, d, speed)
+		return
+	if live == null and not _turret_spec(d).is_empty():
+		_sync_turret_smooth(S, t, d, speed, dt)
 		return
 	var n := d.turret_muzzle.size()
 	var s: AnimatedSprite2D = t.get_meta("view") if t.has_meta("view") else null
@@ -1201,11 +1204,78 @@ func _sync_merge_live(S: Run, t: Tower, spec: Dictionary, speed: float) -> void:
 		s.shoot()
 
 
+## A turning turret tower drawn live from its own model (Merge3D, in its own smooth render, through the same crisp
+## pixel shader as the sprites), so it turns to the exact angle of its target instead of the baked sprite's 16
+## facings: {glb, cfg, width} from its art_src folder's tower.json, or {} for a tower that keeps its baked sprite
+## (one that doesn't turn, "dirs": 1, like the Tesla Coil and the Hero Shrine, or one with no model).
+var _turret_specs := {} # TowerData -> spec
+func _turret_spec(d: TowerData) -> Dictionary:
+	if _turret_specs.has(d):
+		return _turret_specs[d]
+	var spec := {}
+	var dir := Live3D.tower_dir(d)
+	if dir != "":
+		var cfg = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("tower.json")))
+		if cfg is Dictionary and int(cfg.get("dirs", 16)) > 1 and str(cfg.get("yaw", "")) != "":
+			# the baked sprite showed tower.json "wide" frame pixels at turret_scale board pixels each
+			spec = { glb = dir.path_join(str(cfg.model)), cfg = cfg, width = float(cfg.get("wide", 52.0)) * d.turret_scale }
+	_turret_specs[d] = spec
+	return spec
+
+
+func _sync_turret_smooth(S: Run, t: Tower, d: TowerData, speed: float, dt: float) -> void:
+	var spec := _turret_spec(d)
+	var v = t.get_meta("view") if t.has_meta("view") else null
+	if v == null or not is_instance_valid(v) or not v is MERGE_VIEW:
+		if v and is_instance_valid(v):
+			v.queue_free()
+		var m = MERGE_VIEW.new()
+		m.scale = Vector2(1 / PX, 1 / PX)
+		m.position = Vector2(t.x, SY(t.y) + FOOT)
+		if not m.setup(spec):
+			m.free()
+			_turret_specs[d] = {} # the model doesn't load: this tower keeps its baked sprite
+			if t.has_meta("view"):
+				t.remove_meta("view")
+			return
+		m.set_meta("st", t.shot_at)
+		_pixelate(m.get_node_or_null("Pic"))
+		units.add_child(m)
+		if blend():
+			MapLight.light(m.vp, blend())
+		t.set_meta("view", m)
+		if live:
+			live.cut(m)
+		v = m
+	var s = v
+	_seen(s)
+	s.position = Vector2(t.x, SY(t.y) + FOOT)
+	s.modulate = Color("#666677") if t.stun_t > 0 else (Color("#c9a8ff") if t.curse_t > 0 else Color.WHITE)
+	s.set_look([PathTint.colors(t)], Color.WHITE) # path colours on its accent zones, as on the baked sprite
+	# the beam's target, or else where the last shot went (a cannon has no held target)
+	var e = t.last_target
+	var aim = null
+	if e != null and not e.dead and S.enemies.has(e):
+		aim = Vector2(e.x, e.y)
+	elif not t.beam and t.hit_at != null:
+		aim = t.hit_at
+	if aim != null and t.stun_t <= 0:
+		s.aim(Vector2(aim.x - t.x, SY(aim.y) - SY(t.y)))
+	if t.shot_at != s.get_meta("st"):
+		s.set_meta("st", t.shot_at)
+		s.shoot()
+	s.tick(dt * speed)
+	if t.beam:
+		_laser_beam(S, t, d)
+
+
 ## Where a turret tower's beam starts on the board: its muzzle in the facing it shows.
 func turret_muzzle_at(t: Tower, d: TowerData) -> Vector2:
 	var lv = t.get_meta("view") if t.has_meta("view") else null
 	if lv is Live3D.LiveTower and is_instance_valid(lv):
 		return lv.muzzle_at()
+	if lv is MERGE_VIEW and is_instance_valid(lv) and lv.muzzle != null:
+		return lv.position + lv.muzzle_at() * lv.scale
 	var s: AnimatedSprite2D = t.get_meta("view") if t.has_meta("view") else null
 	var face: int = s.get_meta("face") if s and is_instance_valid(s) else 0
 	var sc := d.turret_scale / PX
