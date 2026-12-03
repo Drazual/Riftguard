@@ -12,8 +12,7 @@ extends RefCounted
 
 const CANVAS := """
 shader_type canvas_item;
-// tower_pixel.gdshader's chunky 1x look (one sample per block x block screen block), plus the path colours
-uniform float block = 1.0;
+// tower_pixel.gdshader's pixel-art finish on the map's pixel grid, over the path colours
 uniform sampler2D mask_tex : filter_linear;
 uniform vec4 trim = vec4(1.0, 1.0, 1.0, 0.0); // a = 1 once the zone's path is bought
 uniform vec4 glow = vec4(1.0, 1.0, 1.0, 0.0);
@@ -23,11 +22,8 @@ varying vec4 tint;
 void vertex() {
 	tint = COLOR;
 }
-void fragment() {
-	vec2 mid = (floor(FRAGCOORD.xy / block) + 0.5) * block;
-	vec2 per_px = vec2(dFdx(UV.x), dFdy(UV.y));
-	vec2 uv = UV + (mid - FRAGCOORD.xy) * per_px;
-	vec4 base = texture(TEXTURE, uv);
+vec4 tp_src(sampler2D tex, vec2 uv) {
+	vec4 base = texture(tex, uv);
 	vec4 m = texture(mask_tex, uv);
 	vec3 w = m.rgb * m.a * vec3(trim.a, glow.a, detail.a);
 	// a zone keeps a shade of the pixel under it, so the paint still has the model's shading and detail
@@ -37,7 +33,11 @@ void fragment() {
 	c = mix(c, detail.rgb * sh, w.b);
 	c = mix(c, glow.rgb * sh, w.g);
 	c += glow.rgb * w.g * glow_add; // the glow zone stays lit
-	COLOR = vec4(min(c, vec3(1.0)), base.a) * tint;
+	return vec4(min(c, vec3(1.0)), base.a);
+}
+#include "res://scripts/board/tower_pixel.gdshaderinc"
+void fragment() {
+	COLOR = tp_pixel(TEXTURE, UV, FRAGCOORD.xy) * tint;
 }
 """
 
@@ -96,9 +96,9 @@ static func colors(t: Tower) -> Array[Color]:
 
 
 ## A baked turret sprite (AnimatedSprite2D of TowerData.turret): binds its mask sheet the first time (in place of
-## the board's tower_px, whose chunky look this shader keeps: block is the board's F), then pushes the tower's
-## colours when they change. No mask sheet: the sprite is left exactly as it was.
-static func sprite(s: CanvasItem, d: TowerData, t: Tower, block: float) -> void:
+## the board's tower_px, whose pixel-art finish this shader keeps), then pushes the tower's colours when they
+## change. No mask sheet: the sprite is left exactly as it was.
+static func sprite(s: CanvasItem, d: TowerData, t: Tower) -> void:
 	if d == null or d.turret == null:
 		return
 	var out := d.turret.resource_path.get_file().get_basename()
@@ -117,10 +117,6 @@ static func sprite(s: CanvasItem, d: TowerData, t: Tower, block: float) -> void:
 		s.material = m
 		s.remove_meta("tint_sig")
 		s.set_meta("tint_on", true)
-		s.set_meta("tint_block", -1.0)
-	if float(s.get_meta("tint_block")) != block:
-		s.set_meta("tint_block", block)
-		(s.material as ShaderMaterial).set_shader_parameter("block", block)
 	push([s.material], s, colors(t))
 
 
