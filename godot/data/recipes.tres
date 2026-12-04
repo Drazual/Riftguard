@@ -173,7 +173,7 @@ script = ExtResource("1_qr0rf")
 key = "frost+laser"
 name = "Cryo Lance"
 color = Color(0.8156863, 0.78431374, 0.9411765, 1)
-desc = "Chilling shots that slow their target and heat up the longer they stay on it."
+desc = "A freezing beam that slows its target more the longer it holds. At full chill the target freezes solid and takes bonus damage from all towers, then the beam jumps to the next enemy."
 
 [sub_resource type="Resource" id="Resource_oi2ti"]
 script = ExtResource("1_qr0rf")
@@ -201,7 +201,7 @@ script = ExtResource("1_qr0rf")
 key = "laser+tesla"
 name = "Arc Lance"
 color = Color(0.6901961, 0.65882355, 1, 1)
-desc = "Chain lightning that heats up on its main target."
+desc = "A crackling electric beam that locks onto one enemy and builds static on it, faster the longer it holds. When the static fills, a lightning bolt bursts from the target and branches to up to 4 nearby enemies, while the beam keeps hitting."
 
 [sub_resource type="Resource" id="Resource_tboei"]
 script = ExtResource("1_qr0rf")

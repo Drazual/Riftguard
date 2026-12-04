@@ -222,6 +222,17 @@ func sort_by_aim(aim: String, x: float, y: float, list: Array) -> void:
 			list.sort_custom(by_d_desc)
 
 
+## Cryo Lance holds its beam on one enemy (cryo_lock) until it dies or leaves range; after a freeze the beam jumps
+## (cryo_lance_jump) to the next enemy in the tower's own order, skipping the one it froze if there is another.
+func cryo_pick(t: Tower, list: Array):
+	if t.cryo_lock != null and list.has(t.cryo_lock):
+		return t.cryo_lock
+	for o in list:
+		if o != t.cryo_skip:
+			return o
+	return list[0] if list.size() else null
+
+
 func set_aim(t: Tower, aim: String) -> void:
 	t.aim = aim
 	refresh("inspector")
@@ -688,6 +699,36 @@ const TORCH_FLARE_R := 1.8 # x the pop radius
 const TORCH_POOL_R := 0.85 # x the pop radius
 const TORCH_POOL_T := 2.5
 const TORCH_POOL_DPS := 0.35 # x the tower's own damage per second, unheated and unbuffed (its own zones never stack)
+## Cryo Lance (frost+laser): a held freezing beam (Prism Lance's charge, then a tick every rate). On one enemy the chill
+## builds a step a tick (stacks / CRYO_CHILL, full in 2 s); every tick slows that enemy more the longer the beam holds.
+## At full chill the enemy freezes solid for a moment and takes bonus damage from all towers while frozen (add_vuln
+## "cryo"), then the beam jumps to the next enemy in range and the chill starts again. Bosses freeze briefly; unslowable
+## enemies (and the Unshakable wave) can't be frozen, and unstunnable ones (Wraith) too.
+## SUGGESTED tuning (support tower: balanced in tests/cryo_lance.gd against the 2.6x merge DPS cap).
+const CRYO_CHILL := 10.0 # ticks of chill to the freeze (2.0 s on one enemy)
+const CRYO_SLOW_MIN := 0.15 # slow on the first tick on an enemy
+const CRYO_SLOW_MAX := 0.6 # slow at full chill
+const CRYO_FREEZE := 1.2 # s frozen solid
+const CRYO_BOSS := 0.35 # x the freeze on bosses
+const CRYO_BONUS := 0.35 # frozen enemies take this much more damage from all towers
+const CRYO_TRADE := 0.55 # x the capped damage: a support tower, the freeze and its bonus pay the rest
+
+
+## Arc Lance (laser+tesla): Prism Lance's held beam as a crackling electric beam locked on one enemy. The beam builds a
+## static meter on that enemy (stacks / ramp_max, the laser's heat stack). The longer it stays locked on the same enemy,
+## the faster the meter fills. When the meter fills, a lightning bolt bursts from the enemy and branches to up to
+## ARC_BRANCHES nearby enemies (plus the Tesla's inherited chain jumps, converted to branches), then the meter resets
+## and the lock goes on. The beam itself never ramps its damage and has no chain or splash of its own on every tick.
+## SUGGESTED tuning (balanced in tests/arc_lance.gd against the 2.6x merge DPS cap).
+const ARC_STATIC := 10.0 # static meter: points to a discharge
+const ARC_LOCK_GAIN := 0.25 # +25% fill speed per second locked on the same enemy
+const ARC_LOCK_MAX := 2.0 # fill speed tops out at 2x (after 4 s locked on)
+const ARC_BRANCHES := 4 # branches of the discharge
+const ARC_BRANCH_MAX := 6 # branches cap (Tesla / laser chain upgrades add branches)
+const ARC_BRANCH_R := 150.0 # px from the target a branch can reach
+const ARC_DISCHARGE := 0.6 # the discharge itself, on the target, x a beam tick
+const ARC_BRANCH_PCT := 0.2 # each branch x a beam tick
+const ARC_TRADE := 0.52 # x the capped beam damage: the discharges pay the rest
 
 
 ## A merge tower drawn from its own model fires at the shot moment of its fire clip (tower.json "shot_time"), so a
@@ -1123,7 +1164,16 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 			t.nova_at = t.shot_at
 	for target in targets:
 		var d := dmg
-		if t.ramp:
+		if t.cryo_lance:
+			# the chill builds a step a tick on the enemy the beam holds; a new enemy starts cold
+			if t.last_target != target:
+				t.stacks = 0.0
+				t.last_target = target
+			t.stacks = minf(t.ramp_max, t.stacks + 1.0)
+		if t.arc_lance:
+			# the static meter is built in arc_lance_tick (fill grows with the lock time); no damage ramp
+			pass
+		elif t.ramp:
 			if t.last_target == target:
 				t.stacks = minf(t.ramp_max if t.ramp_max else 5.0, t.stacks + (2 if t.beam and S.sig.get("laser", false) else 1) * (1 + t.heat_gain))
 			else:
@@ -1183,6 +1233,110 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 		if extra:
 			apply_hit(t, extra, dmg * 0.7, false, aslow)
 			line(t.x, t.y, extra.x, extra.y, 0xff6fd8, 0.15, 3)
+
+
+## Cryo Lance, after each beam tick's hit: the enemy is slowed more the fuller the chill (CRYO_SLOW_MIN..MAX; the
+## usual slow rules: Unshakable blocks it, unslowable and steady enemies take less or none). At full chill it freezes
+## solid (unless it can't be slowed or stunned), takes CRYO_BONUS more from all towers while frozen, and the beam jumps.
+func cryo_lance_tick(t: Tower, e: Enemy) -> void:
+	if e.dead:
+		return
+	var chill := lance_heat(t)
+	slow_enemy(e, lerpf(CRYO_SLOW_MIN, CRYO_SLOW_MAX, chill), 0.6)
+	if t.stacks >= t.ramp_max:
+		cryo_lance_freeze(t, e)
+
+
+func cryo_can_freeze(e: Enemy) -> bool:
+	return not e.unslow and not e.unstun and not has_tough("unslow")
+
+
+func cryo_lance_freeze(t: Tower, e: Enemy) -> void:
+	var froze := cryo_can_freeze(e)
+	var dur := 0.0
+	if froze:
+		dur = CRYO_FREEZE * (CRYO_BOSS if e.boss else 1.0)
+		e.stun_t = maxf(e.stun_t, dur)
+		add_vuln(e, "cryo", CRYO_BONUS, dur)
+	t.cryo_freeze_at = S.time
+	fx_add({ k = "cryo_freeze", tw = t, x = e.x, y = e.y, e = e, dur = dur, froze = froze, boss = e.boss, t = maxf(0.5, dur), quiet = true })
+	cryo_lance_jump(t, e)
+
+
+## The beam jumps: to the next enemy in range in the tower's own order, not the one it just froze (unless it is the
+## only one). No charge on the jump (the beam stays on); the chill starts again on the new enemy.
+func cryo_lance_jump(t: Tower, e: Enemy) -> void:
+	t.cryo_skip = e
+	var list := in_range(t.x, t.y, t_range(t))
+	sort_targets(t, list)
+	var nxt = null
+	for o in list:
+		if o != e:
+			nxt = o
+			break
+	t.cryo_lock = nxt if nxt != null else e
+	if nxt != null:
+		fx_add({ k = "cryo_jump", tw = t, x = e.x, y = e.y, e = e, to = nxt, t = 0.35, quiet = true })
+	t.stacks = 0.0
+	t.last_target = t.cryo_lock
+## Arc Lance: the enemy the beam holds. Kept while it lives and stays in range; otherwise the tower's own order.
+func arc_pick(t: Tower, list: Array):
+	if t.arc_lock != null and list.has(t.arc_lock):
+		return t.arc_lock
+	return list[0] if list.size() else null
+
+
+## Arc Lance's static fill speed: 1 + ARC_LOCK_GAIN per second locked on the same enemy, up to ARC_LOCK_MAX.
+func arc_fill_speed(t: Tower) -> float:
+	return minf(ARC_LOCK_MAX, 1.0 + ARC_LOCK_GAIN * t.arc_lock_t)
+
+
+func arc_branches(t: Tower) -> int:
+	return mini(ARC_BRANCH_MAX, ARC_BRANCHES + t.arc_extra)
+
+
+## A nearby enemy the discharge may branch to: alive, not the locked target, and not untargetable / underground
+## (those flags are reserved: current main has none, but a branch must never pick one if they're added).
+func arc_can_branch(from: Enemy, o: Enemy) -> bool:
+	if o == null or o == from or o.dead or o.fake:
+		return false
+	if o.get("untargetable") or o.get("underground"):
+		return false
+	if o.get_meta("untargetable", false) or o.get_meta("underground", false):
+		return false
+	return true
+
+
+## The nearest arc_branches() enemies within ARC_BRANCH_R of the locked target, the ones the discharge actually hits.
+func arc_branch_targets(t: Tower, e: Enemy) -> Array:
+	var near := in_range(e.x, e.y, ARC_BRANCH_R).filter(func(o): return arc_can_branch(e, o))
+	near.sort_custom(func(p, q): return hyp(p.x - e.x, p.y - e.y) < hyp(q.x - e.x, q.y - e.y))
+	return near.slice(0, arc_branches(t))
+
+
+## Arc Lance, after each beam tick's hit: the static meter builds on the locked enemy (faster the longer the lock), and
+## when it fills a lightning bolt bursts from that enemy and branches to up to arc_branches() nearby enemies.
+func arc_lance_tick(t: Tower, e: Enemy, d: float) -> void:
+	if t.arc_meter_on != e:
+		# a new locked enemy: its static starts from 0
+		t.arc_meter_on = e
+		t.stacks = 0.0
+	t.last_target = e
+	t.stacks = minf(t.ramp_max, t.stacks + arc_fill_speed(t) * (1.0 + t.heat_gain))
+	if t.stacks >= t.ramp_max - 1e-4:
+		arc_discharge(t, e, d)
+
+
+func arc_discharge(t: Tower, e: Enemy, d: float) -> void:
+	t.stacks = 0.0
+	t.arc_discharge_at = S.time
+	# only real, hittable nearby enemies — one bolt and one hit each, never a random or empty-space fork
+	var to: Array = arc_branch_targets(t, e)
+	if not e.dead:
+		apply_hit(t, e, d * ARC_DISCHARGE, false, 0.0)
+	for o in to:
+		apply_hit(t, o, d * ARC_BRANCH_PCT, false, 0.0)
+	fx_add({ k = "arc_discharge", tw = t, x = e.x, y = e.y, e = e, to = to, lock = t.arc_lock_t, t = 0.4, quiet = true })
 
 
 ## Prism Lance's arcane sparks off one beam tick: up to spark_n enemies (one more at half heat, and Prism Split's
@@ -1584,6 +1738,10 @@ func _land(t: Tower, target, d: float, splash: float, big: bool, frz: bool, over
 			e.stun_t = maxf(e.stun_t, 0.5)
 	if t.torch and not fake:
 		torch_tick(t, target, d, aslow)
+	if t.cryo_lance and not fake and target is Enemy:
+		cryo_lance_tick(t, target)
+	if t.arc_lance and not fake and target is Enemy:
+		arc_lance_tick(t, target, d)
 	if t.lance and not fake:
 		lance_sparks(t, target, d, hits, aslow)
 	elif t.prism:
@@ -4894,6 +5052,9 @@ func _towers_step(h: Hero, dt: float) -> void:
 	var conductor: bool = special_on("conductor")
 	compute_buffs()
 	for t in S.towers:
+		if t.arc_lance and t.arc_lock != null and t.lance_state == "on":
+			# longer lock-on = faster static fill (arc_fill_speed)
+			t.arc_lock_t += dt
 		if t.curse_t > 0:
 			t.curse_t -= dt
 		if t.stun_t > 0:
@@ -4943,6 +5104,12 @@ func _towers_step(h: Hero, dt: float) -> void:
 				# acquiring from idle: the charge plays and the first tick waits for it (no charge on a retarget)
 				var first := in_range(t.x, t.y, t_range(t))
 				sort_targets(t, first)
+				if t.cryo_lance:
+					t.cryo_lock = cryo_pick(t, first)
+					first = [t.cryo_lock] + first.filter(func(o): return o != t.cryo_lock)
+				if t.arc_lance:
+					t.arc_lock = arc_pick(t, first)
+					first = [t.arc_lock] + first.filter(func(o): return o != t.arc_lock)
 				t.lance_state = "charge"
 				t.lance_wait = LANCE_CHARGE
 				if t.last_target != first[0]:
@@ -4972,6 +5139,19 @@ func _towers_step(h: Hero, dt: float) -> void:
 			continue
 		var targets := in_range(t.x, t.y, t_range(t))
 		sort_targets(t, targets)
+		if t.cryo_lance:
+			t.cryo_lock = cryo_pick(t, targets)
+			if t.cryo_lock != null:
+				targets = [t.cryo_lock] + targets.filter(func(o): return o != t.cryo_lock)
+		if t.arc_lance:
+			var prev = t.arc_lock
+			t.arc_lock = arc_pick(t, targets)
+			if t.arc_lock != prev:
+				t.arc_lock_t = 0.0
+			else:
+				t.arc_lock_t += dt
+			if t.arc_lock != null:
+				targets = [t.arc_lock] + targets.filter(func(o): return o != t.arc_lock)
 		if t.spread_slows:
 			# Lingering Cold: enemies that aren't slowed yet come first (in the tower's own order)
 			targets = targets.filter(func(o): return o.slow_t <= 0) + targets.filter(func(o): return o.slow_t > 0)
@@ -6110,6 +6290,24 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.rate *= TORCH_RATE
 		m.torch_r = clampf(m.splash * TORCH_POP_R, 36.0, 60.0)
 		m.splash = 0.0
+	# Cryo Lance: the laser's held beam as a freezing beam; chill (not heat) builds on one enemy
+	if not m.is_super and m.type == "frost+laser":
+		m.beam = true
+		m.lance = true
+		m.cryo_lance = true
+		m.ramp = 0.0
+		m.ramp_max = CRYO_CHILL
+		m.spark_n = 0
+		m.slow = 0.0 # its slow grows with the chill instead (cryo_lance_tick)
+	# Arc Lance: the laser's held beam as a crackling electric beam locked on one enemy; the static meter is the laser's
+	# heat stack, but it doesn't ramp the beam's damage (the discharges are its payoff)
+	if not m.is_super and m.type == "laser+tesla":
+		m.beam = true
+		m.lance = true
+		m.arc_lance = true
+		m.ramp = 0.0
+		m.ramp_max = ARC_STATIC
+		m.spark_n = 0
 	# a hybrid fires normal shots, so the Razor Disc's cutting lives on as pierce
 	# (more with Long Flight), Searing Path carries over as a damage-taken amp on hit, and Heavy Edge as a boss bonus
 	if m.parents.has("disc"):
@@ -6129,10 +6327,27 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.dmg *= AVA_TRADE
 	if m.torch:
 		m.dmg *= TORCH_TRADE
+	if m.cryo_lance:
+		m.dmg *= CRYO_TRADE
+	if m.arc_lance:
+		m.dmg *= ARC_TRADE
 	if not m.dmg:
 		m.dmg = maxf(maxf(a.dmg, b.dmg), 10)
 	if m.chain:
 		m.chain += 1
+	if m.cryo_lance:
+		# The Cryo Lance's beam holds one enemy (its own jump comes at full chill), and the parent's chain is a beam that
+		# jumps to more enemies: drop it, and the parent's splash, so its damage stays a support tower's against the cap.
+		m.chain = 0.0
+		m.splash = 0.0
+	if m.arc_lance:
+		# The Arc Lance's beam holds one enemy; the parents' chain (Tesla's jumps, the laser's Chain Laser) would jump the
+		# beam every tick and stack on top of the discharge. It becomes extra branches of the discharge instead (capped),
+		# and the parents' splash is dropped.
+		m.arc_extra = clampi(int(round(m.chain)) - 1, 0, ARC_BRANCH_MAX - ARC_BRANCHES)
+		m.chain = 0.0
+		m.splash = 0.0
+		m.static_amp = 0.0 # Tesla's Static Charge amp on top of the discharges pushed the run over the cap
 	if m.is_super:
 		m.multi += 2
 		do_shake(0.03, 600)

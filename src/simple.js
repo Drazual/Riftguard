@@ -304,7 +304,7 @@ export const SIMPLE = {
   'recipe:frost+mortar': 'Long-range blasts that slow groups.',
   'recipe:laser+mortar': 'Long-range blasts that grow on one target.',
   'recipe:laser+plasma': 'Exploding shots that heat up on one enemy.',
-  'recipe:laser+tesla': 'Lightning that heats up on its main target.',
+  'recipe:laser+tesla': 'An electric beam that builds static on one enemy, then bursts into branching lightning.',
   'recipe:mortar+plasma': 'Long-range shells with huge explosions.',
   'recipe:mortar+tesla': 'Long-range blasts that throw out lightning.',
 

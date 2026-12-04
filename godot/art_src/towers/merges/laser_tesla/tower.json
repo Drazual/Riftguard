@@ -1,0 +1,39 @@
+{
+	"model": "arc_lance.glb",
+	"yaw": "Turret",
+	"pitch": "Turret/Gun",
+	"anims": {
+		"idle": "idle",
+		"fire": "fire",
+		"spawn": "spawn",
+		"charge": "charge"
+	},
+	"muzzle": "Muzzle",
+	"buff_point": "BuffPoint",
+	"accent_mask": "arc_lance_accent_mask.png",
+	"accent_mask_b": "arc_lance_accent_mask_b.png",
+	"recipe_color": "#B0A8FF",
+	"parents": [
+		"laser",
+		"tesla"
+	],
+	"aim": 0.06,
+	"dirs": 16,
+	"idle_frames": 12,
+	"idle_time": 4.0,
+	"beam": true,
+	"charge_time": 0.3,
+	"fire_time": 0.8,
+	"fire_loop": true,
+	"shot_time": 0.0,
+	"beam_fx": "fx/arc_lance_beam.tscn",
+	"heat_script": "fx/arc_lance_static.gd",
+	"fx": "fx/arc_lance_fx.tscn",
+	"size": 160,
+	"wide": 50,
+	"foot": [
+		80,
+		140
+	],
+	"out": "arc_lance_3d"
+}

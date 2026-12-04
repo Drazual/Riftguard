@@ -784,6 +784,8 @@ func _sync_merges(S: Run, speed: float, dt: float) -> void:
 	_sync_rime(S, speed, dt)
 	_sync_star(S, speed, dt)
 	_sync_torch(S, speed, dt)
+	_sync_cryo_lance(S, speed, dt)
+	_sync_arc_lance(S, speed, dt)
 	# beams of towers that are gone (sold, merged on) or of a finished run fade out
 	for t in lance_beams.keys():
 		if S.over or not S.towers.has(t) or not t.lance or t.get_meta("lance_f", -1) != frame_no:
@@ -821,8 +823,17 @@ func _sync_lance(S: Run, t: Tower, spec: Dictionary, speed: float, dt: float) ->
 		var since := S.time - t.torch_flare_at
 		art.heat.apply(v.model, maxf(heat, 1.0 - since / 0.6))
 		art.heat.vent(v.model, heat, since, S.time)
-	elif art.heat:
-		art.heat.apply(v.model, heat)
+	else:
+		if t.cryo_lance and t.lance_state == "charge":
+			# Cryo Lance: the charge already frosts the back of the barrel and lights the crystal a little
+			heat = maxf(heat, CryoLanceChill.CHARGE_CHILL * (1.0 - clampf(t.lance_wait / Game.LANCE_CHARGE, 0.0, 1.0)))
+		if t.arc_lance and t.lance_state == "charge":
+			# Arc Lance: the charge already wakes a few sparks at the back of the windings
+			heat = maxf(heat, ArcLanceStatic.CHARGE_STATIC * (1.0 - clampf(t.lance_wait / Game.LANCE_CHARGE, 0.0, 1.0)))
+		if art.heat and t.arc_lance:
+			art.heat.apply(v.model, heat, S.time)
+		elif art.heat:
+			art.heat.apply(v.model, heat)
 	var e = t.last_target
 	var alive: bool = e != null and not e.dead and S.enemies.has(e)
 	var bm = lance_beams.get(t)
@@ -867,6 +878,28 @@ func _lance_off(t: Tower) -> void:
 	var v = t.get_meta("view") if t.has_meta("view") else null
 	if v is MERGE_VIEW and is_instance_valid(v):
 		v.beam_off()
+
+
+## Arc Lance's discharges (the game's "arc_discharge" fx): a bolt bursts up from the locked target and branches fork to
+## the nearby enemies it hit, drawn by one shared ArcLanceFX (its tower.json "fx") on top, stepped in game time.
+var arc_lance_fx: Node2D = null
+func _sync_arc_lance(S: Run, speed: float, dt: float) -> void:
+	if S == null:
+		return
+	for f: Dictionary in S.fx:
+		if f.k != "arc_discharge" or f.get("_b", false):
+			continue
+		f._b = true
+		if arc_lance_fx == null or not is_instance_valid(arc_lance_fx):
+			arc_lance_fx = _merge_fx_for(f.tw)
+		if arc_lance_fx == null:
+			continue
+		var to := []
+		for o in f.to:
+			to.append(o)
+		arc_lance_fx.discharge(Vector2(f.x, f.y), to, f.e) # game coords; ArcLanceFX maps them to the board
+	if arc_lance_fx != null and is_instance_valid(arc_lance_fx):
+		arc_lance_fx.tick(dt * speed)
 
 
 ## Every lance tick's sparks (the game's "sparks" fx): they burst off the impact and fly to the enemies they hit.
@@ -1161,6 +1194,27 @@ func _sync_torch(S: Run, speed: float, dt: float) -> void:
 			torch_fx.douse(id)
 			torch_pools.erase(id)
 	torch_fx.tick(dt * speed)
+## Cryo Lance's freezes and jumps (the game's "cryo_freeze" and "cryo_jump" fx), drawn by one shared CryoLanceFX
+## (its tower.json "fx") on top, stepped in game time.
+var cryo_lance_fx: Node2D = null
+func _sync_cryo_lance(S: Run, speed: float, dt: float) -> void:
+	if S == null:
+		return
+	for f: Dictionary in S.fx:
+		if (f.k != "cryo_freeze" and f.k != "cryo_jump") or f.get("_b", false):
+			continue
+		f._b = true
+		if cryo_lance_fx == null or not is_instance_valid(cryo_lance_fx):
+			cryo_lance_fx = _merge_fx_for(f.tw)
+		if cryo_lance_fx == null:
+			continue
+		if f.k == "cryo_freeze":
+			cryo_lance_fx.freeze(Vector2(f.x, SY(f.y)), f.froze, f.dur, f.boss)
+		else:
+			var o = f.to
+			cryo_lance_fx.jump(Vector2(f.x, SY(f.y)), Vector2(o.x, SY(o.y)))
+	if cryo_lance_fx != null and is_instance_valid(cryo_lance_fx):
+		cryo_lance_fx.tick(dt * speed)
 
 
 ## The glow at Rimeshard's crystal tip (tower.json "heat_node", not keyed by any clip) builds up under sustained fire
