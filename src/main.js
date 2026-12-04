@@ -267,7 +267,7 @@ const RECIPES = {
   'frost+mortar':  { name: 'Avalanche Mortar', color: 0xe0f0e8, desc: 'Long-range blasts that slow every enemy caught in them.' },
   'laser+mortar':  { name: 'Solar Battery',   color: 0xffc090, desc: 'Long-range blasts that grow stronger with each hit on the same target.' },
   'laser+plasma':  { name: 'Fusion Torch',    color: 0x7fe0c0, desc: 'Exploding shots that heat up the longer they hit the same enemy.' },
-  'laser+tesla':   { name: 'Arc Lance',       color: 0xb0a8ff, desc: 'Chain lightning that heats up on its main target.' },
+  'laser+tesla':   { name: 'Arc Lance',       color: 0xb0a8ff, desc: 'A crackling electric beam that locks onto one enemy and builds static on it, faster the longer it holds. When the static fills, a lightning bolt bursts from the target and branches to up to 4 nearby enemies, while the beam keeps hitting.' },
   'mortar+plasma': { name: 'Bombard',         color: 0xd8f0b0, desc: 'Long-range shells with huge explosions. Wrecks crowds.' },
   'mortar+tesla':  { name: 'Thunder Battery', color: 0xd8e8ff, desc: 'Long-range blasts that throw chain lightning outward.' },
 };

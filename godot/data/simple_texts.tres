@@ -315,7 +315,7 @@ texts = {
 "recipe:frost+tesla": "Lightning that slows every enemy it hits.",
 "recipe:laser+mortar": "Long-range blasts that grow on one target.",
 "recipe:laser+plasma": "A plasma beam that heats up on one enemy and pops small blasts. At full heat it flares and leaves burning plasma.",
-"recipe:laser+tesla": "Lightning that heats up on its main target.",
+"recipe:laser+tesla": "An electric beam that builds static on one enemy, then bursts into branching lightning.",
 "recipe:mortar+plasma": "Long-range shells with huge explosions.",
 "recipe:mortar+tesla": "Charges up, then fires a fast lightning ball into a huge blast.",
 "recipe:plasma+tesla": "Exploding shells that throw out lightning.",

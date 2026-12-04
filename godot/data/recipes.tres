@@ -201,7 +201,7 @@ script = ExtResource("1_qr0rf")
 key = "laser+tesla"
 name = "Arc Lance"
 color = Color(0.6901961, 0.65882355, 1, 1)
-desc = "Chain lightning that heats up on its main target."
+desc = "A crackling electric beam that locks onto one enemy and builds static on it, faster the longer it holds. When the static fills, a lightning bolt bursts from the target and branches to up to 4 nearby enemies, while the beam keeps hitting."
 
 [sub_resource type="Resource" id="Resource_tboei"]
 script = ExtResource("1_qr0rf")
