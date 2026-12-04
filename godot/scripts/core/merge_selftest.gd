@@ -20,6 +20,7 @@ const RECIPES := {
 	"mortar+tesla": "thunder_battery.glb",
 	"frost+mortar": "avalanche_mortar.glb",
 	"laser+plasma": "fusion_torch.glb",
+	"frost+laser": "cryo_lance.glb",
 }
 ## Three runs cover all 11 recipes (a run carries 4 tower types).
 const RUNS := [

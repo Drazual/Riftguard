@@ -222,6 +222,17 @@ func sort_by_aim(aim: String, x: float, y: float, list: Array) -> void:
 			list.sort_custom(by_d_desc)
 
 
+## Cryo Lance holds its beam on one enemy (cryo_lock) until it dies or leaves range; after a freeze the beam jumps
+## (cryo_lance_jump) to the next enemy in the tower's own order, skipping the one it froze if there is another.
+func cryo_pick(t: Tower, list: Array):
+	if t.cryo_lock != null and list.has(t.cryo_lock):
+		return t.cryo_lock
+	for o in list:
+		if o != t.cryo_skip:
+			return o
+	return list[0] if list.size() else null
+
+
 func set_aim(t: Tower, aim: String) -> void:
 	t.aim = aim
 	refresh("inspector")
@@ -688,6 +699,19 @@ const TORCH_FLARE_R := 1.8 # x the pop radius
 const TORCH_POOL_R := 0.85 # x the pop radius
 const TORCH_POOL_T := 2.5
 const TORCH_POOL_DPS := 0.35 # x the tower's own damage per second, unheated and unbuffed (its own zones never stack)
+## Cryo Lance (frost+laser): a held freezing beam (Prism Lance's charge, then a tick every rate). On one enemy the chill
+## builds a step a tick (stacks / CRYO_CHILL, full in 2 s); every tick slows that enemy more the longer the beam holds.
+## At full chill the enemy freezes solid for a moment and takes bonus damage from all towers while frozen (add_vuln
+## "cryo"), then the beam jumps to the next enemy in range and the chill starts again. Bosses freeze briefly; unslowable
+## enemies (and the Unshakable wave) can't be frozen, and unstunnable ones (Wraith) too.
+## SUGGESTED tuning (support tower: balanced in tests/cryo_lance.gd against the 2.6x merge DPS cap).
+const CRYO_CHILL := 10.0 # ticks of chill to the freeze (2.0 s on one enemy)
+const CRYO_SLOW_MIN := 0.15 # slow on the first tick on an enemy
+const CRYO_SLOW_MAX := 0.6 # slow at full chill
+const CRYO_FREEZE := 1.2 # s frozen solid
+const CRYO_BOSS := 0.35 # x the freeze on bosses
+const CRYO_BONUS := 0.35 # frozen enemies take this much more damage from all towers
+const CRYO_TRADE := 0.55 # x the capped damage: a support tower, the freeze and its bonus pay the rest
 
 
 ## A merge tower drawn from its own model fires at the shot moment of its fire clip (tower.json "shot_time"), so a
@@ -1123,7 +1147,13 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 			t.nova_at = t.shot_at
 	for target in targets:
 		var d := dmg
-		if t.ramp:
+		if t.cryo_lance:
+			# the chill builds a step a tick on the enemy the beam holds; a new enemy starts cold
+			if t.last_target != target:
+				t.stacks = 0.0
+				t.last_target = target
+			t.stacks = minf(t.ramp_max, t.stacks + 1.0)
+		elif t.ramp:
 			if t.last_target == target:
 				t.stacks = minf(t.ramp_max if t.ramp_max else 5.0, t.stacks + (2 if t.beam and S.sig.get("laser", false) else 1) * (1 + t.heat_gain))
 			else:
@@ -1183,6 +1213,52 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 		if extra:
 			apply_hit(t, extra, dmg * 0.7, false, aslow)
 			line(t.x, t.y, extra.x, extra.y, 0xff6fd8, 0.15, 3)
+
+
+## Cryo Lance, after each beam tick's hit: the enemy is slowed more the fuller the chill (CRYO_SLOW_MIN..MAX; the
+## usual slow rules: Unshakable blocks it, unslowable and steady enemies take less or none). At full chill it freezes
+## solid (unless it can't be slowed or stunned), takes CRYO_BONUS more from all towers while frozen, and the beam jumps.
+func cryo_lance_tick(t: Tower, e: Enemy) -> void:
+	if e.dead:
+		return
+	var chill := lance_heat(t)
+	slow_enemy(e, lerpf(CRYO_SLOW_MIN, CRYO_SLOW_MAX, chill), 0.6)
+	if t.stacks >= t.ramp_max:
+		cryo_lance_freeze(t, e)
+
+
+func cryo_can_freeze(e: Enemy) -> bool:
+	return not e.unslow and not e.unstun and not has_tough("unslow")
+
+
+func cryo_lance_freeze(t: Tower, e: Enemy) -> void:
+	var froze := cryo_can_freeze(e)
+	var dur := 0.0
+	if froze:
+		dur = CRYO_FREEZE * (CRYO_BOSS if e.boss else 1.0)
+		e.stun_t = maxf(e.stun_t, dur)
+		add_vuln(e, "cryo", CRYO_BONUS, dur)
+	t.cryo_freeze_at = S.time
+	fx_add({ k = "cryo_freeze", tw = t, x = e.x, y = e.y, e = e, dur = dur, froze = froze, boss = e.boss, t = maxf(0.5, dur), quiet = true })
+	cryo_lance_jump(t, e)
+
+
+## The beam jumps: to the next enemy in range in the tower's own order, not the one it just froze (unless it is the
+## only one). No charge on the jump (the beam stays on); the chill starts again on the new enemy.
+func cryo_lance_jump(t: Tower, e: Enemy) -> void:
+	t.cryo_skip = e
+	var list := in_range(t.x, t.y, t_range(t))
+	sort_targets(t, list)
+	var nxt = null
+	for o in list:
+		if o != e:
+			nxt = o
+			break
+	t.cryo_lock = nxt if nxt != null else e
+	if nxt != null:
+		fx_add({ k = "cryo_jump", tw = t, x = e.x, y = e.y, e = e, to = nxt, t = 0.35, quiet = true })
+	t.stacks = 0.0
+	t.last_target = t.cryo_lock
 
 
 ## Prism Lance's arcane sparks off one beam tick: up to spark_n enemies (one more at half heat, and Prism Split's
@@ -1584,6 +1660,8 @@ func _land(t: Tower, target, d: float, splash: float, big: bool, frz: bool, over
 			e.stun_t = maxf(e.stun_t, 0.5)
 	if t.torch and not fake:
 		torch_tick(t, target, d, aslow)
+	if t.cryo_lance and not fake and target is Enemy:
+		cryo_lance_tick(t, target)
 	if t.lance and not fake:
 		lance_sparks(t, target, d, hits, aslow)
 	elif t.prism:
@@ -4943,6 +5021,9 @@ func _towers_step(h: Hero, dt: float) -> void:
 				# acquiring from idle: the charge plays and the first tick waits for it (no charge on a retarget)
 				var first := in_range(t.x, t.y, t_range(t))
 				sort_targets(t, first)
+				if t.cryo_lance:
+					t.cryo_lock = cryo_pick(t, first)
+					first = [t.cryo_lock] + first.filter(func(o): return o != t.cryo_lock)
 				t.lance_state = "charge"
 				t.lance_wait = LANCE_CHARGE
 				if t.last_target != first[0]:
@@ -4972,6 +5053,10 @@ func _towers_step(h: Hero, dt: float) -> void:
 			continue
 		var targets := in_range(t.x, t.y, t_range(t))
 		sort_targets(t, targets)
+		if t.cryo_lance:
+			t.cryo_lock = cryo_pick(t, targets)
+			if t.cryo_lock != null:
+				targets = [t.cryo_lock] + targets.filter(func(o): return o != t.cryo_lock)
 		if t.spread_slows:
 			# Lingering Cold: enemies that aren't slowed yet come first (in the tower's own order)
 			targets = targets.filter(func(o): return o.slow_t <= 0) + targets.filter(func(o): return o.slow_t > 0)
@@ -6110,6 +6195,15 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.rate *= TORCH_RATE
 		m.torch_r = clampf(m.splash * TORCH_POP_R, 36.0, 60.0)
 		m.splash = 0.0
+	# Cryo Lance: the laser's held beam as a freezing beam; chill (not heat) builds on one enemy
+	if not m.is_super and m.type == "frost+laser":
+		m.beam = true
+		m.lance = true
+		m.cryo_lance = true
+		m.ramp = 0.0
+		m.ramp_max = CRYO_CHILL
+		m.spark_n = 0
+		m.slow = 0.0 # its slow grows with the chill instead (cryo_lance_tick)
 	# a hybrid fires normal shots, so the Razor Disc's cutting lives on as pierce
 	# (more with Long Flight), Searing Path carries over as a damage-taken amp on hit, and Heavy Edge as a boss bonus
 	if m.parents.has("disc"):
@@ -6129,10 +6223,17 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.dmg *= AVA_TRADE
 	if m.torch:
 		m.dmg *= TORCH_TRADE
+	if m.cryo_lance:
+		m.dmg *= CRYO_TRADE
 	if not m.dmg:
 		m.dmg = maxf(maxf(a.dmg, b.dmg), 10)
 	if m.chain:
 		m.chain += 1
+	if m.cryo_lance:
+		# The Cryo Lance's beam holds one enemy (its own jump comes at full chill), and the parent's chain is a beam that
+		# jumps to more enemies: drop it, and the parent's splash, so its damage stays a support tower's against the cap.
+		m.chain = 0.0
+		m.splash = 0.0
 	if m.is_super:
 		m.multi += 2
 		do_shake(0.03, 600)

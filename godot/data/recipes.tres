@@ -173,7 +173,7 @@ script = ExtResource("1_qr0rf")
 key = "frost+laser"
 name = "Cryo Lance"
 color = Color(0.8156863, 0.78431374, 0.9411765, 1)
-desc = "Chilling shots that slow their target and heat up the longer they stay on it."
+desc = "A freezing beam that slows its target more the longer it holds. At full chill the target freezes solid and takes bonus damage from all towers, then the beam jumps to the next enemy."
 
 [sub_resource type="Resource" id="Resource_oi2ti"]
 script = ExtResource("1_qr0rf")
