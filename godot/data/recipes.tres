@@ -129,9 +129,9 @@ desc = "Holds a beam that heats up the longer it stays on one enemy. Every tick,
 [sub_resource type="Resource" id="Resource_cebf4"]
 script = ExtResource("1_qr0rf")
 key = "arcane+mortar"
-name = "Starfall Battery"
+name = "Glyph Mortar"
 color = Color(1, 0.6901961, 0.8784314, 1)
-desc = "Long-range bolts that burst on impact and hurt everything nearby."
+desc = "Charges up (the petals open and rune glyphs light up the barrel one by one), then lobs a rune shell that blasts on impact and leaves a magenta rune circle on the ground. About 1 s later the rune detonates again (echo blast), and enemies caught in the echo are marked and take +20% damage from towers for 3 s."
 
 [sub_resource type="Resource" id="Resource_p02b3"]
 script = ExtResource("1_qr0rf")

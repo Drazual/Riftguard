@@ -1338,6 +1338,8 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 					thunder_ball(t, target, d, splash, big, frz, over, oc, aslow)
 				elif t.ava and target is Enemy:
 					ava_boulder(t, target, d, splash, big, frz, over, oc, aslow)
+				elif t.glyph and target is Enemy:
+					glyph_shell(t, target, d, splash, big, frz, over, oc, aslow)
 				elif t.rime and target is Enemy:
 					rime_shard(t, target, d, d / maxf(0.01, mult), splash, big, frz, over, oc, aslow)
 				elif t.star and target is Enemy:
@@ -1348,9 +1350,12 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 			continue
 		if not art and t.beam and not t.lance:
 			line(t.x, t.y, target.x, target.y, Color.WHITE if t.stacks >= t.ramp_max else t.color, 0.22, 2 + t.stacks * 0.2, { tw = t })
-		elif not art and not t.lob:
+		elif not art and not t.lob and not t.glyph:
 			line(t.x, t.y, target.x, target.y, t.color, 0.12, 3 if t.hybrid else 2, { tw = t })
-		if art and not t.beam and not t.lob and not (target is Dictionary):
+		if t.glyph and not art and target is Enemy:
+			# Glyph Mortar: the lobbed rune shell (it blasts, leaves a rune, and the rune echoes)
+			glyph_shell(t, target, d, splash, big, frz, over, oc, aslow)
+		elif art and not t.beam and not t.lob and not (target is Dictionary):
 			launch_shot(t.type, t.pos(), target, fire_lead(t), land, t)
 		else:
 			land.call()
@@ -1749,6 +1754,67 @@ const AVA_PUSH_T := 0.25 # the push plays out over this long
 const AVA_BOSS_PUSH := 0.15 # bosses: this share of the push, as a nudge
 const AVA_WAVE_SLOW := 0.3
 const AVA_WAVE_SLOW_T := 1.5
+
+
+## Glyph Mortar (arcane+mortar): the petals open and the rune glyphs light up one by one while it charges (over its
+## cooldown, drawn on the model by GlyphMortarCharge). At the end of the charge it lobs a rune shell (tower.json
+## "lob_flight" + distance / "lob_speed" seconds) at where the target will be. The shell blasts on impact
+## (GLYPH_IMPACT x the shot) and leaves a magenta rune circle on the ground. GLYPH_ECHO_DELAY s later the rune
+## detonates again (the echo blast, GLYPH_ECHO x the shot), and every enemy caught in the echo is marked with a glyph:
+## it takes GLYPH_MARK more damage from all towers for GLYPH_MARK_T s. It charges longer than a plain merge (GLYPH_RATE)
+## so the charge-up is visible, and trades a little damage below the cap (GLYPH_TRADE) for the mark.
+## The parents' chain, echo, cluster, mark, burn, heat ramp, hex, orbital, surge, nova, storm, overload and pierce are stripped: the blast, the echo and the mark are the whole design.
+## SUGGESTED tuning: everything below, and lob_flight / lob_speed / lob_k in tower.json.
+const GLYPH_RATE := 3.0 # x the merged rate (0.5 s -> 1.5 s at level 1: a visible charge-up)
+const GLYPH_SPLASH := 65.0 # px radius of the impact blast and of the rune circle / echo
+const GLYPH_IMPACT := 0.6 # x the shot at the impact blast
+const GLYPH_ECHO := 0.4 # x the shot at the echo blast
+const GLYPH_ECHO_DELAY := 1.0 # s between the impact and the echo
+const GLYPH_MARK := 0.2 # enemies caught in the echo take +20% from all towers
+const GLYPH_MARK_T := 3.0 # s the glyph mark lasts
+const GLYPH_TRADE := 0.9 # x the capped damage
+
+
+func glyph_shell(t: Tower, e: Enemy, d: float, splash: float, big: bool, frz: bool, over: bool, oc: bool, aslow: float) -> void:
+	var base := maxf(0.2, cryo_cfg(t, "lob_flight", 0.5))
+	var speed := maxf(200.0, cryo_cfg(t, "lob_speed", 900.0))
+	var px := func(p: Vector2) -> float: return Vector2(p.x - t.x, (p.y - t.y) * 0.75).length()
+	var flight: float = base + px.call(e.pos()) / speed
+	var lead: float = 0.0 if e.dead or e.stun_t > 0 or e.blocked else e.speed * (1 - e.slow) * flight
+	var p := pos_at(minf(S.map.path_len, e.d + lead), e.lane)
+	flight = base + px.call(p) / speed
+	t.hit_at = p
+	var r := maxf(splash, GLYPH_SPLASH) * (2.0 if big else 1.0)
+	var pw := ion_power(d)
+	fx_add({ k = "glyph_shell", tw = t, x = p.x, y = p.y, flight = flight, pw = pw, t = flight + 0.05, quiet = true })
+	later(flight, func():
+		if not S.towers.has(t):
+			return
+		glyph_blast(t, p, r, d * GLYPH_IMPACT, frz, aslow)
+		fx_add({ k = "glyph_blast", tw = t, x = p.x, y = p.y, r = r, pw = pw, t = 0.6, quiet = true })
+		fx_add({ k = "glyph_rune", tw = t, x = p.x, y = p.y, r = r, secs = GLYPH_ECHO_DELAY, t = GLYPH_ECHO_DELAY + 0.05, quiet = true })
+		do_shake(0.005, 120)
+		later(GLYPH_ECHO_DELAY, func():
+			if not S.towers.has(t):
+				return
+			var hit := glyph_blast(t, p, r, d * GLYPH_ECHO, false, aslow)
+			for o in hit:
+				if not o.dead:
+					add_vuln(o, "glyph", GLYPH_MARK, GLYPH_MARK_T)
+					fx_add({ k = "glyph_mark", tw = t, e = o, secs = GLYPH_MARK_T, t = GLYPH_MARK_T, quiet = true })
+			fx_add({ k = "glyph_echo", tw = t, x = p.x, y = p.y, r = r, pw = pw, t = 0.7, quiet = true })
+			do_shake(0.004, 100)))
+
+
+## One blast of the Glyph Mortar at p (game coords): every real enemy in r takes dmg. Returns the enemies hit.
+func glyph_blast(t: Tower, p: Vector2, r: float, dmg: float, frz := false, aslow := 0.0) -> Array:
+	var hit := []
+	for o in in_range(p.x, p.y, r):
+		if o.dead or o.fake:
+			continue
+		apply_hit(t, o, dmg, frz, aslow)
+		hit.append(o)
+	return hit
 func ava_boulder(t: Tower, e: Enemy, d: float, splash: float, big: bool, frz: bool, over: bool, oc: bool, aslow: float) -> void:
 	var base := maxf(0.2, cryo_cfg(t, "lob_flight", 0.55))
 	var speed := maxf(200.0, cryo_cfg(t, "lob_speed", 900.0))
@@ -1859,7 +1925,8 @@ func _land(t: Tower, target, d: float, splash: float, big: bool, frz: bool, over
 	var fake: bool = target is Dictionary
 	var hits: Array = in_range(target.x, target.y, splash) if splash else ([] if fake else [target])
 	if splash and not t.radial_chain and not t.cryo and not t.star and not t.thunder and not t.ava:
-		ring(target.x, target.y, splash, t.color, 0.25, big)
+		if not t.glyph:
+			ring(target.x, target.y, splash, t.color, 0.25, big)
 	if splash and S.sig.get("plasma", false) and t.base_types().has("plasma"):
 		zone({ x = target.x, y = target.y, r = splash * 0.7, t = 2.0, dps = d * 0.25, color = col(0xff8a3d), src = t })
 	for e in hits:
@@ -6404,6 +6471,11 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.ava = true
 		m.rate *= AVA_RATE
 		m.splash = maxf(m.splash, 60.0) * AVA_SPLASH
+	# Glyph Mortar: a visible charge-up (slower shots), then a lobbed rune shell that blasts, leaves a rune and echoes
+	if not m.is_super and m.type == "arcane+mortar":
+		m.glyph = true
+		m.rate *= GLYPH_RATE
+		m.splash = maxf(m.splash, GLYPH_SPLASH)
 	if not m.is_super and m.type == "arcane+laser":
 		m.beam = true
 		m.lance = true
@@ -6462,6 +6534,8 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.dmg = dps_cap * m.rate
 	if m.ava:
 		m.dmg *= AVA_TRADE
+	if m.glyph:
+		m.dmg *= GLYPH_TRADE
 	if m.torch:
 		m.dmg *= TORCH_TRADE
 	if m.cryo_lance:
@@ -6474,6 +6548,25 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.dmg = maxf(maxf(a.dmg, b.dmg), 10)
 	if m.chain:
 		m.chain += 1
+	if m.glyph:
+		# the shell's blast + echo + mark are the whole design: the parents' chain jumps, extra echoes, clusters and
+		# inherited marks would stack on top and push it over the merge cap
+		m.chain = 0.0
+		m.echo = 0.0
+		m.cluster = 0.0
+		m.mark = 0.0
+		# damage multipliers / extra hits the DPS cap never saw (a maxed parent can carry them): they would compound
+		# on every blast and echo (the first test run measured 99x the cap: Burn stacks on ramped, tripled hits, then Hex pulses feeding on themselves)
+		m.burn = 0.0
+		m.ramp = 0.0
+		m.orbital = 0.0
+		m.surge = 0.0
+		m.nova = 0.0
+		m.storm = 0.0
+		m.overload = 0.0
+		m.pierce = 0.0
+		m.hex = 0.0 # Arcane's Hex pulses the damage an enemy has taken onto its neighbours every second: that feeds on itself in a crowd
+		m.hex_nova = 0.0
 	if m.cryo_lance:
 		# The Cryo Lance's beam holds one enemy (its own jump comes at full chill), and the parent's chain is a beam that
 		# jumps to more enemies: drop it, and the parent's splash, so its damage stays a support tower's against the cap.

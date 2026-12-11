@@ -1,0 +1,38 @@
+{
+	"model": "glyph_mortar.glb",
+	"yaw": "Turret",
+	"pitch": "Turret/Gun",
+	"anims": {
+		"idle": "idle",
+		"fire": "fire",
+		"spawn": "spawn",
+		"charge": "charge"
+	},
+	"muzzle": "Muzzle",
+	"buff_point": "BuffPoint",
+	"accent_mask": "glyph_mortar_accent_mask.png",
+	"accent_mask_b": "glyph_mortar_accent_mask_b.png",
+	"recipe_color": "#FFB0E0",
+	"parents": [
+		"arcane",
+		"mortar"
+	],
+	"aim": 0.0,
+	"dirs": 16,
+	"idle_frames": 12,
+	"idle_time": 4.0,
+	"fire_time": 1.0,
+	"shot_time": 0.0,
+	"lob_flight": 0.5,
+	"lob_speed": 900,
+	"lob_k": 0.4,
+	"heat_script": "fx/glyph_mortar_charge.gd",
+	"fx": "fx/glyph_mortar_fx.tscn",
+	"size": 160,
+	"wide": 56,
+	"foot": [
+		80,
+		140
+	],
+	"out": "glyph_mortar_3d"
+}

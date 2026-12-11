@@ -673,7 +673,7 @@ func recipes() -> RecipeList:
 		["anvil+tesla", "Thunder Anvil", 0x9ad0ff, "Chain lightning that hits stopped enemies 50% harder."],
 		["arcane+beacon", "Spellbanner", 0xff7fd0, "Fires fast magic bolts and buffs nearby towers like a Beacon."],
 		["arcane+laser", "Prism Lance", 0xff6fa0, "Rapid bolts that heat up and hit harder the longer they stay on one enemy."],
-		["arcane+mortar", "Starfall Battery", 0xffb0e0, "Long-range bolts that burst on impact and hurt everything nearby."],
+		["arcane+mortar", "Glyph Mortar", 0xffb0e0, "Charges up (the petals open and rune glyphs light up the barrel one by one), then lobs a rune shell that blasts on impact and leaves a magenta rune circle on the ground. About 1 s later the rune detonates again (echo blast), and enemies caught in the echo are marked and take +20% damage from towers for 3 s."],
 		["beacon+frost", "Aurora Spire", 0xc0f0f0, "Slowing shots, and it buffs nearby towers like a Beacon."],
 		["beacon+laser", "Sunlance Beacon", 0xff9fa8, "Shots that heat up on one target, and it buffs nearby towers like a Beacon."],
 		["beacon+mortar", "Signal Battery", 0xfcd8c0, "Long-range explosive shots, and it buffs nearby towers like a Beacon."],

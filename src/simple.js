@@ -294,7 +294,7 @@ export const SIMPLE = {
   'recipe:anvil+tesla': 'Lightning that hits stopped enemies harder.',
   'recipe:arcane+beacon': 'Fast bolts, and buffs nearby towers.',
   'recipe:arcane+laser': 'Fast bolts that heat up on one enemy.',
-  'recipe:arcane+mortar': 'Long-range bolts that explode.',
+  'recipe:arcane+mortar': 'Lobs rune shells that blast, leave a rune circle and echo 1 s later; enemies in the echo are marked (+20% damage, 3 s).',
   'recipe:beacon+frost': 'Slowing shots, and buffs nearby towers.',
   'recipe:beacon+laser': 'Shots that heat up, and buffs nearby towers.',
   'recipe:beacon+mortar': 'Long-range blasts, and buffs nearby towers.',

@@ -156,6 +156,7 @@ var solar_tick := 0.0 # time since the last damage tick of the strike
 var solar_target_x := 0.0 # where the charge aims (the priority target when the charge began)
 var solar_target_y := 0.0
 var thunder := false # Thunder Battery: a long charge, then a very fast lightning ball into a big blast
+var glyph := false # Glyph Mortar (arcane+mortar): lobbed rune shell; blast, rune circle, echo blast that marks
 var ava := false # Avalanche Mortar: an ice boulder lobbed high; it shatters and a snow wave rolls back up the path
 var ava_roll := 0.0 # Rolling Avalanche: the snow wave rolls (1 + ava_roll)x as far and pushes (1 + 0.8 ava_roll)x as hard
 var lance_state := "" # "" (idle), "charge" (warming up, the first tick waits), "on" (the beam is held)
