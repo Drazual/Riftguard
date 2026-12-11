@@ -302,7 +302,7 @@ export const SIMPLE = {
   'recipe:beacon+tesla': 'Lightning, and buffs nearby towers.',
   'recipe:frost+laser': 'Slowing shots that heat up on one enemy.',
   'recipe:frost+mortar': 'Long-range blasts that slow groups.',
-  'recipe:laser+mortar': 'Long-range blasts that grow on one target.',
+  'recipe:laser+mortar': 'Charges up, then beams down on an area and slowly follows its target. Strikes last at least 5 s. Massive range.',
   'recipe:laser+plasma': 'Exploding shots that heat up on one enemy.',
   'recipe:laser+tesla': 'An electric beam that builds static on one enemy, then bursts into branching lightning.',
   'recipe:mortar+plasma': 'Long-range shells with huge explosions.',

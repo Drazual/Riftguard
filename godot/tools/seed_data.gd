@@ -681,7 +681,7 @@ func recipes() -> RecipeList:
 		["beacon+tesla", "Storm Banner", 0xa8e0ff, "Chain lightning, and it buffs nearby towers like a Beacon."],
 		["frost+mortar", "Avalanche Mortar", 0xe0f0e8, "Grows an ice boulder and lobs it high: it shatters into a heavy slow, and a snow wave rolls back up the path, pushing enemies back."],
 		["frost+laser", "Cryo Lance", 0xd0c8f0, "A freezing beam that slows its target more the longer it holds. At full chill the target freezes solid and takes bonus damage from all towers, then the beam jumps to the next enemy."],
-		["laser+mortar", "Solar Battery", 0xffc090, "Long-range blasts that grow stronger with each hit on the same target."],
+		["laser+mortar", "Solar Battery", 0xffc090, "Charges up, then a wide sun beam strikes down on a target area, hitting every enemy in it. The beam slowly follows its target and lasts at least 5 seconds; it keeps going while the tower's priority target stays the same, and recharges for a new area when that target changes or the zone empties. Massive range."],
 		["laser+plasma", "Fusion Torch", 0x7fe0c0, "A thick plasma-torch beam that heats up on one enemy, popping small blasts. At full heat it vents and fires an overheat flare that leaves burning plasma, then heats up again."],
 		["laser+tesla", "Arc Lance", 0xb0a8ff, "A crackling electric beam that locks onto one enemy and builds static on it, faster the longer it holds. When the static fills, a lightning bolt bursts from the target and branches to up to 4 nearby enemies, while the beam keeps hitting."],
 		["mortar+plasma", "Bombard", 0xd8f0b0, "Long-range shells with huge explosions. Wrecks crowds."],

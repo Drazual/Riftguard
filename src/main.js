@@ -265,7 +265,7 @@ const RECIPES = {
   'beacon+tesla':  { name: 'Storm Banner',    color: 0xa8e0ff, desc: 'Chain lightning, and it buffs nearby towers like a Beacon.' },
   'frost+laser':   { name: 'Cryo Lance',      color: 0xd0c8f0, desc: 'Chilling shots that slow their target and heat up the longer they stay on it.' },
   'frost+mortar':  { name: 'Avalanche Mortar', color: 0xe0f0e8, desc: 'Long-range blasts that slow every enemy caught in them.' },
-  'laser+mortar':  { name: 'Solar Battery',   color: 0xffc090, desc: 'Long-range blasts that grow stronger with each hit on the same target.' },
+  'laser+mortar':  { name: 'Solar Battery',   color: 0xffc090, desc: 'Charges up, then a wide sun beam strikes down on a target area, hitting every enemy in it. The beam slowly follows its target and lasts at least 5 seconds; it keeps going while the tower\'s priority target stays the same, and recharges for a new area when that target changes or the zone empties. Massive range.' },
   'laser+plasma':  { name: 'Fusion Torch',    color: 0x7fe0c0, desc: 'Exploding shots that heat up the longer they hit the same enemy.' },
   'laser+tesla':   { name: 'Arc Lance',       color: 0xb0a8ff, desc: 'A crackling electric beam that locks onto one enemy and builds static on it, faster the longer it holds. When the static fills, a lightning bolt bursts from the target and branches to up to 4 nearby enemies, while the beam keeps hitting.' },
   'mortar+plasma': { name: 'Bombard',         color: 0xd8f0b0, desc: 'Long-range shells with huge explosions. Wrecks crowds.' },

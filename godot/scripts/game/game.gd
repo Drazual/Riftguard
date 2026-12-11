@@ -731,6 +731,136 @@ const ARC_BRANCH_PCT := 0.2 # each branch x a beam tick
 const ARC_TRADE := 0.52 # x the capped beam damage: the discharges pay the rest
 
 
+## Solar Battery (laser+mortar): the mirror ring charges up, then a wide sun beam strikes down onto a target AREA. Every
+## SOLAR_TICK seconds everything in the zone takes a tick of damage. The zone slowly drifts (SOLAR_TRACK px/s) to follow
+## the locked enemy (the tower's priority target when the strike began) while it lives and stays in the zone, otherwise
+## the crowd in the zone. A strike lasts at least SOLAR_MIN seconds. After that it keeps going while the tower's priority
+## target (first / last / strong / close, among the enemies in range) is still the locked enemy and that enemy is still
+## in the zone. When the priority target changes after 5 s, or no enemy is left in the zone, the beam ends and the tower
+## charges up again for the new area. Massive range: SOLAR_RANGE. SUGGESTED tuning (balanced in tests/solar_battery.gd
+## against the 2.6x merge DPS cap).
+const SOLAR_RANGE := 640.0 # 2x the Siege Mortar's 320 (the merge range formula alone would give 276)
+const SOLAR_CHARGE := 1.2 # s of charge-up before a strike
+const SOLAR_MIN := 5.0 # s a strike lasts at least
+const SOLAR_ZONE_R := 85.0 # px radius of the strike zone (the Mortar's splash is 60)
+const SOLAR_TRACK := 35.0 # px/s the zone drifts toward what it follows (slow)
+const SOLAR_TICK := 0.25 # s between damage ticks
+const SOLAR_TICK_DMG := 0.35 # x the tower's DPS (= dmg / rate, at the cap 660) per second for each enemy in the zone
+const SOLAR_TRADE := 1.0 # x the capped damage (tuned in tests)
+
+
+## The Solar Battery's DPS budget: its damage per "shot" over its rate (the faster parent's rate, so the per-shot damage
+## alone would be tiny). Capped by the merge cap like every merge.
+func solar_dps(t: Tower) -> float:
+	return t.dmg / maxf(t.rate, 0.01)
+
+
+## Solar Battery: enemies the tower may pick / hit (alive, real, not untargetable / underground: those flags are reserved,
+## current main has none, but they must be skipped if they're added).
+func solar_ok(e: Enemy) -> bool:
+	if e == null or e.dead or e.fake:
+		return false
+	if e.get("untargetable") or e.get("underground"):
+		return false
+	if e.get_meta("untargetable", false) or e.get_meta("underground", false):
+		return false
+	return true
+
+
+## The tower's priority target among the enemies in its (massive) range, by its targeting choice.
+func solar_priority(t: Tower):
+	var list := in_range(t.x, t.y, t_range(t)).filter(func(e): return solar_ok(e))
+	sort_targets(t, list)
+	return list[0] if list.size() else null
+
+
+func solar_in_zone(t: Tower) -> Array:
+	return S.enemies.filter(func(e): return solar_ok(e) and hyp(e.x - t.solar_x, e.y - t.solar_y) <= SOLAR_ZONE_R + e.r)
+
+
+func _solar_start_charge(t: Tower, p) -> void:
+	t.solar_state = "charge"
+	t.solar_t = 0.0
+	t.solar_lock = p
+	t.solar_target_x = p.x
+	t.solar_target_y = p.y
+	fx_add({ k = "solar_charge", tw = t, t = SOLAR_CHARGE, quiet = true })
+
+
+func _solar_start_strike(t: Tower) -> void:
+	var p = t.solar_lock
+	if p != null and solar_ok(p):
+		t.solar_x = p.x
+		t.solar_y = p.y
+	else:
+		t.solar_x = t.solar_target_x
+		t.solar_y = t.solar_target_y
+	t.solar_state = "strike"
+	t.solar_t = 0.0
+	t.solar_tick = 0.0
+	t.shot_at = S.time
+	fx_add({ k = "solar_strike", tw = t, x = t.solar_x, y = t.solar_y, t = 0.5, quiet = true })
+
+
+## Solar Battery's own step (it never fires normal shots).
+func solar_step(t: Tower, dt: float) -> void:
+	var p = solar_priority(t)
+	match t.solar_state:
+		"charge":
+			if t.solar_lock == null or not solar_ok(t.solar_lock) or hyp(t.solar_lock.x - t.x, t.solar_lock.y - t.y) > t_range(t):
+				if p == null:
+					t.solar_state = ""
+					return
+				t.solar_lock = p
+			t.solar_target_x = t.solar_lock.x
+			t.solar_target_y = t.solar_lock.y
+			t.solar_t += dt
+			if t.solar_t >= SOLAR_CHARGE:
+				_solar_start_strike(t)
+		"strike":
+			t.solar_t += dt
+			# slow tracking: the locked enemy while it lives and is in the zone, else the crowd in the zone
+			var inside := solar_in_zone(t)
+			var goal := Vector2.INF
+			var lock = t.solar_lock
+			if lock != null and solar_ok(lock) and inside.has(lock):
+				goal = Vector2(lock.x, lock.y)
+			elif inside.size():
+				var c := Vector2.ZERO
+				for e in inside:
+					c += Vector2(e.x, e.y)
+				goal = c / inside.size()
+			if goal != Vector2.INF:
+				var d := goal - Vector2(t.solar_x, t.solar_y)
+				var step := SOLAR_TRACK * dt
+				if d.length() <= step:
+					t.solar_x = goal.x
+					t.solar_y = goal.y
+				else:
+					var n := d.normalized() * step
+					t.solar_x += n.x
+					t.solar_y += n.y
+			# damage ticks on everything in the zone
+			t.solar_tick += dt
+			while t.solar_tick >= SOLAR_TICK:
+				t.solar_tick -= SOLAR_TICK
+				for e in solar_in_zone(t):
+					apply_hit(t, e, solar_dps(t) * SOLAR_TICK_DMG * SOLAR_TICK)
+			# end of the strike: never before SOLAR_MIN; then when the zone is empty, or the priority target changed
+			if t.solar_t >= SOLAR_MIN:
+				inside = solar_in_zone(t)
+				var lock_ok: bool = lock != null and solar_ok(lock) and inside.has(lock)
+				if inside.is_empty() or not lock_ok or p != lock:
+					t.solar_state = ""
+					fx_add({ k = "solar_end", tw = t, x = t.solar_x, y = t.solar_y, t = 0.4, quiet = true })
+					if p != null:
+						_solar_start_charge(t, p)
+		_:
+			if p != null:
+				_solar_start_charge(t, p)
+
+
+
 ## A merge tower drawn from its own model fires at the shot moment of its fire clip (tower.json "shot_time"), so a
 ## charge-up shows before the shot leaves (the Bombard's plasma charge). 0 for everything else.
 func merge_lead(t: Tower) -> float:
@@ -5066,6 +5196,9 @@ func _towers_step(h: Hero, dt: float) -> void:
 			continue
 		if t.support or t.hero_buff:
 			continue
+		if t.solar:
+			solar_step(t, dt)
+			continue
 		if t.zero:
 			for e in in_range(t.x, t.y, t_range(t)):
 				slow_enemy(e, t.zero, 0.2, true)
@@ -6308,6 +6441,10 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.ramp = 0.0
 		m.ramp_max = ARC_STATIC
 		m.spark_n = 0
+	# Solar Battery: charges up, then a sun beam strikes a target area and slowly tracks; massive range
+	if not m.is_super and m.type == "laser+mortar":
+		m.solar = true
+		m.range = SOLAR_RANGE
 	# a hybrid fires normal shots, so the Razor Disc's cutting lives on as pierce
 	# (more with Long Flight), Searing Path carries over as a damage-taken amp on hit, and Heavy Edge as a boss bonus
 	if m.parents.has("disc"):
@@ -6331,6 +6468,8 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.dmg *= CRYO_TRADE
 	if m.arc_lance:
 		m.dmg *= ARC_TRADE
+	if m.solar:
+		m.dmg *= SOLAR_TRADE
 	if not m.dmg:
 		m.dmg = maxf(maxf(a.dmg, b.dmg), 10)
 	if m.chain:
@@ -6348,6 +6487,10 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.chain = 0.0
 		m.splash = 0.0
 		m.static_amp = 0.0 # Tesla's Static Charge amp on top of the discharges pushed the run over the cap
+	if m.solar:
+		# the strike already hits every enemy in its zone each tick: the parents' splash / chain would stack on top
+		m.splash = 0.0
+		m.chain = 0.0
 	if m.is_super:
 		m.multi += 2
 		do_shake(0.03, 600)
