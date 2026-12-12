@@ -24,12 +24,16 @@ const RECIPES := {
 	"laser+tesla": "arc_lance.glb",
 	"laser+mortar": "solar_battery.glb",
 	"arcane+mortar": "glyph_mortar.glb",
+	"disc+tesla": "storm_saw.glb",
+	"disc+frost": "rime_ripper.glb",
+	"disc+laser": "prism_cutter.glb",
 }
-## Three runs cover all 14 recipes (a run carries 4 tower types).
+## Four runs cover all 18 recipes (a run carries 4 tower types).
 const RUNS := [
 	["arcane", "frost", "laser", "tesla"],
 	["plasma", "mortar", "frost", "tesla"],
 	["arcane", "plasma", "laser", "mortar"],
+	["disc", "tesla", "frost", "laser"],
 ]
 
 var main: Main

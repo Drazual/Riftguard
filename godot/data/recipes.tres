@@ -276,16 +276,16 @@ desc = "A gleaming blade that cuts through a line of enemies and lifts the tower
 [sub_resource type="Resource" id="Resource_disc3"]
 script = ExtResource("1_qr0rf")
 key = "disc+frost"
-name = "Frost Saw"
+name = "Rime Ripper"
 color = Color(0.66, 0.95, 1, 1)
-desc = "Icy sawblades that slow every enemy they cut through. Razor Disc reach with Frost control."
+desc = "Grows frost crystals on its saw, then throws it straight down a line to full range and back: it cuts and slows every enemy on the line, twice. Razor Disc reach with Frost control."
 
 [sub_resource type="Resource" id="Resource_disc4"]
 script = ExtResource("1_qr0rf")
 key = "disc+laser"
-name = "Laser Lathe"
+name = "Prism Cutter"
 color = Color(1, 0.62, 0.8, 1)
-desc = "A spinning cutting beam that heats up on its target and slices the enemies behind it."
+desc = "Charges a saw of laser light in its yoke and launches it: big light saws that home in on an enemy and keep cutting it, harder and bigger with every consecutive cut. Razor Disc edges with the Prism Laser's focus."
 
 [sub_resource type="Resource" id="Resource_disc5"]
 script = ExtResource("1_qr0rf")
@@ -306,7 +306,7 @@ script = ExtResource("1_qr0rf")
 key = "disc+tesla"
 name = "Storm Saw"
 color = Color(0.6, 1, 0.92, 1)
-desc = "Charged blades whose cuts arc lightning from enemy to enemy."
+desc = "A charged saw that ricochets from enemy to enemy, cutting and zapping each, then flies home."
 
 [resource]
 script = ExtResource("2_gi7il")

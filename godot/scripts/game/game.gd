@@ -1340,6 +1340,12 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 					ava_boulder(t, target, d, splash, big, frz, over, oc, aslow)
 				elif t.glyph and target is Enemy:
 					glyph_shell(t, target, d, splash, big, frz, over, oc, aslow)
+				elif t.stormsaw and target is Enemy:
+					stormsaw_throw(t, target, d, frz, aslow)
+				elif t.ripper and target is Enemy:
+					ripper_throw(t, target, d, frz, aslow)
+				elif t.cutter and target is Enemy:
+					cutter_launch(t, target, d, frz, aslow)
 				elif t.rime and target is Enemy:
 					rime_shard(t, target, d, d / maxf(0.01, mult), splash, big, frz, over, oc, aslow)
 				elif t.star and target is Enemy:
@@ -1350,11 +1356,20 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 			continue
 		if not art and t.beam and not t.lance:
 			line(t.x, t.y, target.x, target.y, Color.WHITE if t.stacks >= t.ramp_max else t.color, 0.22, 2 + t.stacks * 0.2, { tw = t })
-		elif not art and not t.lob and not t.glyph:
+		elif not art and not t.lob and not t.glyph and not t.stormsaw and not t.ripper and not t.cutter:
 			line(t.x, t.y, target.x, target.y, t.color, 0.12, 3 if t.hybrid else 2, { tw = t })
 		if t.glyph and not art and target is Enemy:
 			# Glyph Mortar: the lobbed rune shell (it blasts, leaves a rune, and the rune echoes)
 			glyph_shell(t, target, d, splash, big, frz, over, oc, aslow)
+		elif t.stormsaw and not art and target is Enemy:
+			# Storm Saw: the charged saw is flung; it cuts and zaps the target, ricochets, and comes home
+			stormsaw_throw(t, target, d, frz, aslow)
+		elif t.ripper and not art and target is Enemy:
+			# Rime Ripper: the frozen saw is thrown down a straight line, out to full range and back along it
+			ripper_throw(t, target, d, frz, aslow)
+		elif t.cutter and not art and target is Enemy:
+			# Prism Cutter: a big light saw is launched; it homes in on the target and keeps cutting it
+			cutter_launch(t, target, d, frz, aslow)
 		elif art and not t.beam and not t.lob and not (target is Dictionary):
 			launch_shot(t.type, t.pos(), target, fire_lead(t), land, t)
 		else:
@@ -1837,6 +1852,311 @@ func ava_boulder(t: Tower, e: Enemy, d: float, splash: float, big: bool, frz: bo
 		fx_add({ k = "ava_shatter", tw = t, x = p.x, y = p.y, r = splash, pw = pw, t = 0.6, quiet = true })
 		ava_wave(t, d0, lane, pw)
 		do_shake(0.006, 140))
+
+
+## Storm Saw (disc+tesla): the Sawblade disc hovers inside a ring of Tesla posts. While it charges (over its cooldown, drawn
+## on the model by StormSawCharge and on the board by StormSawFX) the disc spins faster, the posts lean in and arcs from the
+## post TIPS crawl onto the blade until it glows. Then the saw is flung: it cuts the target (SAW_CUT of the shot) and takes a
+## short zap (SAW_ZAP, SAW_ZAP_DELAY later), ricochets to the nearest enemy it has not cut yet (within SAW_REACH, SAW_BOUNCES
+## times), and after the last one flies back to its mount. Every hit lands on a real enemy (a target cut down on the way is
+## swapped for the nearest fresh one; with none left the saw goes home). Each enemy is cut at most once per throw, so one
+## enemy takes one shot per cooldown, exactly like any merge, and a crowd of up to SAW_BOUNCES + 1 shares the throw.
+## The tower waits for the saw to be home before the next throw. It charges longer than a plain merge (SAW_RATE) so the
+## charge-up shows and the saw has time to come back; SAW_TRADE trims the capped damage a little.
+## The parents' chain, splash, burn, hex, brittle, static, ramp, orbital, surge, nova, storm, overload, pierce, echo, cluster,
+## mark and multi are stripped: the DPS cap never counted them, and the bounces are the whole design.
+## SUGGESTED tuning: everything below, and "saw_speed" / "shot_time" in tower.json.
+const SAW_RATE := 3.0 # x the merged rate (a long charge: the disc spins up, the arcs crawl on)
+const SAW_BOUNCES := 4 # ricochets after the first cut (so up to 5 enemies per throw)
+const SAW_REACH := 150.0 # px the saw can ricochet from one enemy to the next
+const SAW_SPEED := 1100.0 # px/s the saw flies
+const SAW_MIN_LEG := 0.07 # s, the shortest flight between two enemies
+const SAW_CUT := 0.7 # x the shot as the cut
+const SAW_ZAP := 0.3 # x the shot as the short zap that follows the cut
+const SAW_ZAP_DELAY := 0.12 # s the saw bites in before the zap
+const SAW_TRADE := 1.0 # x the capped damage
+
+
+## Throws the saw at e (the tower's target): d is the shot (the cut and the zap are shares of it).
+func stormsaw_throw(t: Tower, e: Enemy, d: float, frz: bool, aslow: float) -> void:
+	t.saw_away = true
+	t.saw_hits = 0
+	t.hit_at = e.pos()
+	stormsaw_leg(t, null, e, d, frz, aslow, {}, SAW_BOUNCES, ion_power(d))
+
+
+## One flight of the saw from `from` (game coords; null = the mount) to enemy e, then the cut, the zap and the next flight.
+func stormsaw_leg(t: Tower, from, e: Enemy, d: float, frz: bool, aslow: float, hit: Dictionary, left: int, pw: float) -> void:
+	var origin: Vector2 = from if from is Vector2 else t.pos()
+	var secs := maxf(SAW_MIN_LEG, origin.distance_to(e.pos()) / SAW_SPEED)
+	var lead := 0.0 if e.dead or e.stun_t > 0 or e.blocked else e.speed * (1 - e.slow) * secs
+	var p := pos_at(minf(S.map.path_len, e.d + lead), e.lane)
+	secs = maxf(SAW_MIN_LEG, origin.distance_to(p) / SAW_SPEED)
+	fx_add({ k = "saw_leg", tw = t, mount = from == null, x0 = origin.x, y0 = origin.y, x = p.x, y = p.y, secs = secs, pw = pw, t = secs + 0.05, quiet = true })
+	later(secs, func():
+		if not S.towers.has(t):
+			return
+		var tgt: Enemy = e
+		if tgt.dead or tgt.fake or not S.enemies.has(tgt) or hit.has(tgt):
+			# cut down on the way: the nearest fresh enemy to where the saw is takes its place; none left, it goes home
+			tgt = stormsaw_next(p, hit)
+			if tgt == null:
+				stormsaw_home(t, p, pw)
+			else:
+				stormsaw_leg(t, p, tgt, d, frz, aslow, hit, left, pw)
+			return
+		hit[tgt] = true
+		t.saw_hits += 1
+		var at := tgt.pos()
+		t.hit_at = at
+		apply_hit(t, tgt, d * SAW_CUT, frz and t.saw_hits == 1, aslow)
+		fx_add({ k = "saw_hit", tw = t, e = tgt, x = at.x, y = at.y, pw = pw, t = 0.5, quiet = true })
+		do_shake(0.002, 60)
+		later(SAW_ZAP_DELAY, func():
+			if not S.towers.has(t):
+				return
+			var here := tgt.pos()
+			if not tgt.dead:
+				apply_hit(t, tgt, d * SAW_ZAP, false, aslow)
+			fx_add({ k = "saw_zap", tw = t, e = tgt, x = here.x, y = here.y, pw = pw, t = 0.5, quiet = true })
+			var nxt: Enemy = stormsaw_next(here, hit) if left > 0 else null
+			if nxt == null:
+				stormsaw_home(t, here, pw)
+			else:
+				stormsaw_leg(t, here, nxt, d, frz, aslow, hit, left - 1, pw)))
+
+
+## The nearest living, real enemy within SAW_REACH of p that this throw has not cut yet (null: none).
+func stormsaw_next(p: Vector2, hit: Dictionary) -> Enemy:
+	var best: Enemy = null
+	var bd := 1e9
+	for o in in_range(p.x, p.y, SAW_REACH):
+		if o.dead or o.fake or hit.has(o):
+			continue
+		var dd := hyp(o.x - p.x, o.y - p.y)
+		if dd < bd:
+			bd = dd
+			best = o
+	return best
+
+
+## The saw flies back from p to its mount; the tower may throw again once it is home.
+func stormsaw_home(t: Tower, p: Vector2, pw: float) -> void:
+	var secs := maxf(0.12, p.distance_to(t.pos()) / SAW_SPEED)
+	fx_add({ k = "saw_leg", tw = t, mount = false, home = true, x0 = p.x, y0 = p.y, x = t.x, y = t.y, secs = secs, pw = pw, t = secs + 0.05, quiet = true })
+	later(secs, func():
+		if not S.towers.has(t):
+			return
+		t.saw_away = false
+		fx_add({ k = "saw_catch", tw = t, x = t.x, y = t.y, pw = pw, t = 0.4, quiet = true }))
+
+
+const RIPPER_CHARGE := 2.4 # s per throw (the merged rate is set to this; damage scales with it, then the cap trims it)
+const RIPPER_SPEED := 700.0 # px/s the saw flies (out and back)
+const RIPPER_WIDTH := 20.0 # px: the saw's half-width; an enemy is cut when its body comes within this of the saw's line
+# x the shot per enemy per pass. Every cut chills (Frost's +10% from towers, for the slow's duration, longer than a throw
+# cycle), so in steady play both cuts land on a chilled enemy: 2 x 0.5 / 1.1 x 1.1 = one shot per enemy per throw.
+# (The very first cut on a fresh enemy is unchilled: that throw deals 0.95 of a shot.)
+const RIPPER_OUT := 0.5 / (1.0 + FROST_CHILL)
+const RIPPER_BACK := 0.5 / (1.0 + FROST_CHILL)
+const RIPPER_SLOW := 0.35 # the least slow each cut applies (the Frost Pylon's own, larger, slow carries over)
+const RIPPER_SLOW_DUR := 2.0 # s, the least slow duration
+const RIPPER_TRADE := 1.0 # x the capped damage
+
+
+## Throws the frozen saw at e: a straight line from the tower toward where e will be, out to the tower's full range.
+## d is the shot: each enemy the line crosses takes RIPPER_OUT of it going out and RIPPER_BACK coming back.
+func ripper_throw(t: Tower, e: Enemy, d: float, frz: bool, aslow: float) -> void:
+	if t.ripper_away:
+		return # one saw: it is still out
+	var o := t.pos()
+	var secs := o.distance_to(e.pos()) / RIPPER_SPEED
+	var lead := 0.0 if e.dead or e.stun_t > 0 or e.blocked else e.speed * (1 - e.slow) * secs
+	var p := pos_at(minf(S.map.path_len, e.d + lead), e.lane)
+	var dir := (p - o).normalized() if p.distance_to(o) > 1.0 else Vector2.RIGHT
+	var length := maxf(t_range(t), o.distance_to(p))
+	t.ripper_away = true
+	t.ripper_cuts = 0
+	t.hit_at = p
+	t.ripper_saw = { x0 = o.x, y0 = o.y, dx = dir.x, dy = dir.y, len = length, s = 0.0, back = false, hit = {}, d = d, frz = frz,
+		aslow = aslow, pw = ion_power(d) }
+	fx_add({ k = "rime_throw", tw = t, x0 = o.x, y0 = o.y, x = o.x + dir.x * length, y = o.y + dir.y * length,
+		secs = length / RIPPER_SPEED, t = 2.0 * length / RIPPER_SPEED + 0.1, quiet = true })
+
+
+## The thrown saws: each slides along its line (out, then back), cutting every real enemy it passes once per pass.
+func move_ripper(dt: float) -> void:
+	for t: Tower in S.towers:
+		if not t.ripper or t.ripper_saw.is_empty():
+			continue
+		var rs: Dictionary = t.ripper_saw
+		var s0: float = rs.s
+		var s1: float = maxf(0.0, s0 - RIPPER_SPEED * dt) if rs.back else minf(rs.len, s0 + RIPPER_SPEED * dt)
+		rs.s = s1
+		var z := { x1 = rs.x0 + rs.dx * s0, y1 = rs.y0 + rs.dy * s0, x2 = rs.x0 + rs.dx * s1, y2 = rs.y0 + rs.dy * s1 }
+		var cuts: Array = []
+		for e: Enemy in S.enemies:
+			if e.dead or e.fake or rs.hit.has(e):
+				continue
+			if seg_dist(e.x, e.y, z) <= RIPPER_WIDTH + e.r:
+				cuts.append(e)
+		# nearer the saw's start of this step first
+		cuts.sort_custom(func(a, b): return hyp(a.x - z.x1, a.y - z.y1) < hyp(b.x - z.x1, b.y - z.y1))
+		for e: Enemy in cuts:
+			rs.hit[e] = true
+			t.ripper_cuts += 1
+			t.hit_at = e.pos()
+			apply_hit(t, e, rs.d * (RIPPER_BACK if rs.back else RIPPER_OUT), rs.frz and t.ripper_cuts == 1, rs.aslow)
+			slow_enemy(e, maxf(t.slow, RIPPER_SLOW), maxf(t.slow_dur, RIPPER_SLOW_DUR))
+			fx_add({ k = "rime_cut", tw = t, e = e, x = e.x, y = e.y, sx = z.x2, sy = z.y2, back = rs.back, pw = rs.pw, t = 0.5, quiet = true })
+		if not rs.back and s1 >= rs.len - 0.01:
+			rs.back = true
+			rs.hit = {} # a fresh pass: everything on the line is cut again on the way back
+		elif rs.back and s1 <= 0.0:
+			t.ripper_saw = {}
+			t.ripper_away = false
+			fx_add({ k = "rime_catch", tw = t, x = t.x, y = t.y, pw = rs.pw, t = 0.4, quiet = true })
+
+
+const CUTTER_RATE := 5.0 # s per launch: slow, it's a strong attack (SUGGESTED; the merged rate is set to this; the shot
+# scales with it, then the cap trims it. The cap is a DPS budget, so a cut's base damage doesn't change with the rate)
+const CUTTER_SPEED := 320.0 # px/s the saw homes at (SUGGESTED)
+const CUTTER_R := 16.0 # px: the saw's cutting radius at size 1; it cuts an enemy whose body comes within this (x size)
+const CUTTER_TICK := 0.25 # s between cuts while the saw is on its target (SUGGESTED)
+const CUTTER_RAMP := 0.1 # + base damage per consecutive cut on the same enemy (SUGGESTED)
+const CUTTER_RAMP_MAX := 2.0 # x base damage, fully ramped (+100%) (SUGGESTED; 11th consecutive cut)
+const CUTTER_GROW := 0.5 # + size, fully ramped (+50%) (SUGGESTED; grows with the ramp)
+const CUTTER_FIRST_LIFE := 30.0 # s a saw may stay on its first target (SUGGESTED)
+const CUTTER_AFTER_LIFE := 8.0 # s a saw lives after its first target dies or is lost (SUGGESTED)
+const CUTTER_SEEK := 260.0 # px around the saw it looks for its next target (SUGGESTED)
+const CUTTER_MAX := 2 # saws out at once (SUGGESTED)
+const CUTTER_MAX_UP := 3 # saws out at once from CUTTER_UP_LVL (SUGGESTED)
+const CUTTER_UP_LVL := 7 # the hybrid level (Tower.lvl, 1..max_level) that adds a saw (SUGGESTED)
+const CUTTER_FADE := 0.35 # s a spent saw takes to fade
+const CUTTER_TRADE := 1.0 # x the capped damage
+
+
+## How many saws a Prism Cutter may have out at once.
+func cutter_max(t: Tower) -> int:
+	return CUTTER_MAX_UP if t.lvl >= CUTTER_UP_LVL else CUTTER_MAX
+
+
+## A cut's base damage (before the ramp): with every allowed saw out and fully ramped on one enemy, the tower deals
+## exactly its capped DPS (d per launch cycle): saws x CUTTER_RAMP_MAX x base / CUTTER_TICK = d / rate.
+func cutter_base(t: Tower, d: float) -> float:
+	return d * CUTTER_TICK / (CUTTER_RAMP_MAX * float(cutter_max(t)) * maxf(0.01, t.rate * S.mod_tower_rate))
+
+
+## Launches a big light saw at e from the laser saw charged between the yoke's arms. d is the shot (fire()'s damage for this launch).
+func cutter_launch(t: Tower, e: Enemy, d: float, frz: bool, aslow: float) -> void:
+	if t.cutter_saws.size() >= cutter_max(t):
+		return
+	var o := t.pos()
+	t.cutter_n += 1
+	t.hit_at = e.pos()
+	var sw := { id = t.cutter_n, x = o.x, y = o.y, tgt = e, first = true, age = 0.0, life = CUTTER_FIRST_LIFE, n = 0,
+		tick = CUTTER_TICK, base = cutter_base(t, d), mul = 1.0, size = 1.0, on = false, home = false, fade = 0.0,
+		frz = frz, aslow = aslow, pw = ion_power(d), orbit = float(t.cutter_n % 4) * PI * 0.5, hits = 0, dealt = 0.0 }
+	t.cutter_saws.append(sw)
+	fx_add({ k = "cutter_launch", tw = t, id = sw.id, x = o.x, y = o.y, pw = sw.pw, t = 0.5, quiet = true })
+
+
+## The nearest real enemy to (x, y) within r, or null.
+func cutter_seek(x: float, y: float, r: float) -> Enemy:
+	var best: Enemy = null
+	var bd := r
+	for e: Enemy in S.enemies:
+		if e.dead or e.fake or e.hp <= 0:
+			continue
+		var dd := hyp(e.x - x, e.y - y)
+		if dd <= bd:
+			bd = dd
+			best = e
+	return best
+
+
+## The launched saws: each homes in on its target and cuts it every CUTTER_TICK while in contact; consecutive cuts on the
+## same enemy ramp its damage (to CUTTER_RAMP_MAX) and its size (to +CUTTER_GROW); a new enemy starts the ramp over.
+## On its first target a saw lasts up to CUTTER_FIRST_LIFE; once that target dies or is lost it seeks the nearest enemy
+## and lives CUTTER_AFTER_LIFE more (heading home if nothing is near), then fades. Each saw keeps its own ramp.
+func move_cutter(dt: float) -> void:
+	for t: Tower in S.towers:
+		if not t.cutter or t.cutter_saws.is_empty():
+			continue
+		var keep: Array = []
+		for sw: Dictionary in t.cutter_saws:
+			if sw.fade > 0.0:
+				sw.fade += dt
+				if sw.fade < CUTTER_FADE:
+					keep.append(sw)
+				continue
+			sw.age += dt
+			var e = sw.tgt
+			var lost: bool = e == null or not is_instance_valid(e) or e.dead or e.fake or e.hp <= 0 or not S.enemies.has(e)
+			if lost:
+				sw.tgt = null
+				sw.on = false
+				if sw.first:
+					# the first target is gone: the saw has CUTTER_AFTER_LIFE left from now
+					sw.first = false
+					sw.life = sw.age + CUTTER_AFTER_LIFE
+				e = cutter_seek(sw.x, sw.y, CUTTER_SEEK)
+				if e != null:
+					sw.tgt = e
+					sw.n = 0 # a different enemy: the ramp starts over
+					sw.mul = 1.0
+					sw.home = false
+					fx_add({ k = "cutter_retarget", tw = t, id = sw.id, x = sw.x, y = sw.y, t = 0.4, quiet = true })
+				else:
+					sw.home = true
+			if sw.age >= sw.life:
+				sw.fade = 0.0001
+				fx_add({ k = "cutter_fade", tw = t, id = sw.id, x = sw.x, y = sw.y, size = sw.size, pw = sw.pw, t = 0.5, quiet = true })
+				keep.append(sw)
+				continue
+			sw.size = lerpf(sw.size, 1.0 + CUTTER_GROW * (sw.mul - 1.0) / (CUTTER_RAMP_MAX - 1.0), minf(1.0, dt * 8.0))
+			if sw.home:
+				# nothing to cut nearby: it drifts back to the tower and fades there
+				var to := t.pos() - Vector2(sw.x, sw.y)
+				var st := CUTTER_SPEED * dt
+				if to.length() <= st + 2.0:
+					sw.x = t.x
+					sw.y = t.y
+					sw.fade = 0.0001
+					fx_add({ k = "cutter_fade", tw = t, id = sw.id, x = sw.x, y = sw.y, size = sw.size, pw = sw.pw, home = true, t = 0.5, quiet = true })
+				else:
+					sw.x += to.x / to.length() * st
+					sw.y += to.y / to.length() * st
+				keep.append(sw)
+				continue
+			# home in: aim a little off the enemy's centre (each saw its own side) so two saws on one enemy don't overlap
+			var ang: float = sw.orbit + sw.age * 3.0
+			var reach: float = CUTTER_R * sw.size + e.r
+			var goal: Vector2 = e.pos() + Vector2(cos(ang), sin(ang)) * minf(6.0, e.r * 0.5)
+			var dv: Vector2 = goal - Vector2(sw.x, sw.y)
+			var step := CUTTER_SPEED * dt
+			if dv.length() <= step:
+				sw.x = goal.x
+				sw.y = goal.y
+			else:
+				sw.x += dv.x / dv.length() * step
+				sw.y += dv.y / dv.length() * step
+			sw.on = hyp(e.x - sw.x, e.y - sw.y) <= reach
+			# the cut clock: in contact it runs freely (the overshoot carries, so the cut rate is exact at any frame rate);
+			# off contact it only fills up to one tick (the first touch cuts at once)
+			sw.tick = sw.tick + dt if sw.on else minf(CUTTER_TICK, sw.tick + dt)
+			if sw.on and sw.tick >= CUTTER_TICK:
+				sw.tick = minf(sw.tick - CUTTER_TICK, CUTTER_TICK)
+				sw.mul = minf(CUTTER_RAMP_MAX, 1.0 + CUTTER_RAMP * sw.n)
+				sw.n += 1
+				sw.hits += 1
+				var cut: float = sw.base * sw.mul
+				sw.dealt += cut
+				t.hit_at = e.pos()
+				apply_hit(t, e, cut, sw.frz and sw.hits == 1, sw.aslow)
+				fx_add({ k = "cutter_cut", tw = t, id = sw.id, e = e, x = e.x, y = e.y, mul = sw.mul, size = sw.size, pw = sw.pw, t = 0.4, quiet = true })
+			keep.append(sw)
+		t.cutter_saws = keep
 
 
 ## Starts the snow wave from d0 on lane: it rolls back toward spawn (on every lane once it's behind the point where
@@ -4694,6 +5014,8 @@ func update(dt: float) -> void:
 	move_shots(dt)
 	S.shells = S.shells.filter(func(sh): return not sh.done)
 	move_discs(dt)
+	move_ripper(dt)
+	move_cutter(dt)
 	_towers_step(h, dt)
 	# Gold Rush coins: the hero picks them up, and any left after 3s collect themselves
 	for c in S.coins:
@@ -5325,6 +5647,12 @@ func _towers_step(h: Hero, dt: float) -> void:
 		t.cd -= dt * spd
 		if t.cd > 0:
 			continue
+		if t.stormsaw and t.saw_away:
+			continue # the next throw waits for the saw to come home
+		if t.ripper and t.ripper_away:
+			continue # Rime Ripper: the next throw waits for the saw to come home
+		if t.cutter and t.cutter_saws.size() >= cutter_max(t):
+			continue # Prism Cutter: every saw it may have is out; the next launch waits for one to end
 		if t.type == "anvil":
 			# the hammer winds up, and the slam lands on the animation's impact frame
 			if in_range(t.x, t.y, t_range(t)).size():
@@ -6476,6 +6804,26 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.glyph = true
 		m.rate *= GLYPH_RATE
 		m.splash = maxf(m.splash, GLYPH_SPLASH)
+	# Storm Saw: a long charge (the disc spins up, arcs crawl onto it), then a saw that ricochets from enemy to enemy
+	if not m.is_super and m.type == "disc+tesla":
+		m.stormsaw = true
+		m.rate *= SAW_RATE
+		m.dmg *= SAW_RATE # a slower, heavier shot: the same DPS (the cap below trims it to 1x)
+	# Rime Ripper: a charge (frost crystals grow along the teeth), then a frozen saw thrown down a line and back along it
+	if not m.is_super and m.type == "disc+frost":
+		m.ripper = true
+		var rk := RIPPER_CHARGE / maxf(0.01, m.rate)
+		m.rate *= rk
+		m.dmg *= rk # a slower, heavier shot: the same DPS (the cap below trims it to 1x)
+		m.slow = maxf(m.slow, RIPPER_SLOW)
+		m.slow_dur = maxf(m.slow_dur, RIPPER_SLOW_DUR)
+	# Prism Cutter: a slow launch (a saw of laser light forms between the yoke's arms, grows and spins up), then a big light saw that
+	# homes in on its target and keeps cutting it, harder and bigger with every consecutive cut
+	if not m.is_super and m.type == "disc+laser":
+		m.cutter = true
+		var ck := CUTTER_RATE / maxf(0.01, m.rate)
+		m.rate *= ck
+		m.dmg *= ck # a slower, heavier launch: the same DPS (the cap below trims it to 1x)
 	if not m.is_super and m.type == "arcane+laser":
 		m.beam = true
 		m.lance = true
@@ -6536,6 +6884,12 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.dmg *= AVA_TRADE
 	if m.glyph:
 		m.dmg *= GLYPH_TRADE
+	if m.stormsaw:
+		m.dmg *= SAW_TRADE
+	if m.ripper:
+		m.dmg *= RIPPER_TRADE
+	if m.cutter:
+		m.dmg *= CUTTER_TRADE
 	if m.torch:
 		m.dmg *= TORCH_TRADE
 	if m.cryo_lance:
@@ -6567,6 +6921,89 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.pierce = 0.0
 		m.hex = 0.0 # Arcane's Hex pulses the damage an enemy has taken onto its neighbours every second: that feeds on itself in a crowd
 		m.hex_nova = 0.0
+	if m.stormsaw:
+		# the cut and the zap on each ricochet are the whole design: the parents' chain jumps, splash, burn, hex, extra
+		# amps and bonus hits the DPS cap never counted would stack on every bounce (see GLYPH above for what that does)
+		m.chain = 0.0
+		m.chain_blast = 0.0
+		m.splash = 0.0
+		m.echo = 0.0
+		m.cluster = 0.0
+		m.mark = 0.0
+		m.burn = 0.0
+		m.ramp = 0.0
+		m.orbital = 0.0
+		m.surge = 0.0
+		m.nova = 0.0
+		m.storm = 0.0
+		m.overload = 0.0
+		m.pierce = 0.0
+		m.hex = 0.0
+		m.hex_nova = 0.0
+		m.brittle = 0.0 # Searing Path's damage-taken amp
+		m.static_amp = 0.0 # Static Charge's amp
+		m.multi = 0.0 # one saw at a time
+	if m.ripper:
+		# the out-and-back cut (and its slow) is the whole design: the parents' chain jumps, splash, burn, hex, extra amps
+		# and bonus-damage traits the DPS cap never counted would land twice on everything on the line
+		m.chain = 0.0
+		m.chain_blast = 0.0
+		m.splash = 0.0
+		m.echo = 0.0
+		m.cluster = 0.0
+		m.mark = 0.0
+		m.burn = 0.0
+		m.ramp = 0.0
+		m.orbital = 0.0
+		m.surge = 0.0
+		m.nova = 0.0
+		m.storm = 0.0
+		m.overload = 0.0
+		m.pierce = 0.0
+		m.hex = 0.0
+		m.hex_nova = 0.0
+		m.brittle = 0.0 # Searing Path's damage-taken amp
+		m.static_amp = 0.0
+		m.multi = 0.0 # one saw at a time
+		m.shatter = 0.0 # Frost's Shatter: bonus damage on frozen enemies (the outward cut can freeze, the return would cash it)
+	if m.cutter:
+		# the homing saw's cuts and their ramp are the whole design: the Prism Laser's heat ramp is replaced by the saw's own
+		# (CUTTER_RAMP_MAX); the parents' chain jumps, splash, burn, hex, extra amps, every-Nth-shot bonuses, the laser's
+		# prism splits / phase lock and the disc's pierce the DPS cap never counted would land on every cut
+		m.chain = 0.0
+		m.chain_blast = 0.0
+		m.splash = 0.0
+		m.echo = 0.0
+		m.cluster = 0.0
+		m.mark = 0.0
+		m.burn = 0.0
+		m.ramp = 0.0
+		m.ramp_max = 0.0
+		m.heat_gain = 0.0
+		m.phase_lock = 0.0
+		m.melt = false
+		m.retain = false
+		m.prism = 0.0
+		m.spark_n = 0
+		m.orbital = 0.0
+		m.surge = 0.0
+		m.nova = 0.0
+		m.storm = 0.0
+		m.overload = 0.0
+		m.pierce = 0.0
+		m.hex = 0.0
+		m.hex_nova = 0.0
+		m.brittle = 0.0 # Searing Path's damage-taken amp
+		m.static_amp = 0.0
+		m.multi = 0.0 # one target per launch; the saw limit (cutter_max) is the volley
+		m.beam = false
+		m.lance = false
+		m.crush = 0.0
+		m.execute = 0.0
+		m.frostfire = 0.0 # Frostfire: burns on slowed enemies (every return cut lands on a slowed enemy)
+		m.shred = 0.0 # armor shred: a damage amp the cap never saw
+		m.sunder = 0.0
+		m.death_blast = 0.0
 	if m.cryo_lance:
 		# The Cryo Lance's beam holds one enemy (its own jump comes at full chill), and the parent's chain is a beam that
 		# jumps to more enemies: drop it, and the parent's splash, so its damage stays a support tower's against the cap.
