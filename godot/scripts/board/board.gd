@@ -781,11 +781,13 @@ func _sync_merges(S: Run, speed: float, dt: float) -> void:
 	_sync_cryo(S, speed, dt)
 	_sync_thunder(S, speed, dt)
 	_sync_avalanche(S, speed, dt)
+	_sync_glyph(S, speed, dt)
 	_sync_rime(S, speed, dt)
 	_sync_star(S, speed, dt)
 	_sync_torch(S, speed, dt)
 	_sync_cryo_lance(S, speed, dt)
 	_sync_arc_lance(S, speed, dt)
+	_sync_solar(S, speed, dt)
 	# beams of towers that are gone (sold, merged on) or of a finished run fade out
 	for t in lance_beams.keys():
 		if S.over or not S.towers.has(t) or not t.lance or t.get_meta("lance_f", -1) != frame_no:
@@ -900,6 +902,106 @@ func _sync_arc_lance(S: Run, speed: float, dt: float) -> void:
 		arc_lance_fx.discharge(Vector2(f.x, f.y), to, f.e) # game coords; ArcLanceFX maps them to the board
 	if arc_lance_fx != null and is_instance_valid(arc_lance_fx):
 		arc_lance_fx.tick(dt * speed)
+## Solar Battery (laser+mortar): the model's charge look (SolarBatteryCharge, tower.json heat_script: the mirrors light
+## up, focus beams run into the barrel, the mouth becomes a small sun) and the sky beam on the strike zone
+## (SolarBatteryFX, tower.json fx). The game owns the states (Tower.solar_state: charge, strike) and the zone.
+var solar_fx: Node2D = null
+var _solar_heat := {} # folder -> Script
+func _sync_solar(S: Run, speed: float, dt: float) -> void:
+	if S == null:
+		return
+	var seen := {}
+	for t: Tower in S.towers:
+		if not t.hybrid or not t.solar:
+			continue
+		var spec := MergeArt.resolve(t)
+		if spec.is_empty():
+			continue
+		var dir := str(spec.glb).get_base_dir()
+		if not _solar_heat.has(dir):
+			var hp := dir.path_join(str(spec.cfg.get("heat_script", "")))
+			_solar_heat[dir] = load(hp) if spec.cfg.has("heat_script") and ResourceLoader.exists(hp) else null
+		var v = t.get_meta("view") if t.has_meta("view") else null
+		var charge := 0.0
+		if t.solar_state == "charge":
+			charge = clampf(t.solar_t / Game.SOLAR_CHARGE, 0.0, 1.0)
+		elif t.solar_state == "strike":
+			charge = 1.0
+		if _solar_heat[dir] and v is MERGE_VIEW and is_instance_valid(v):
+			_solar_heat[dir].apply(v.model, charge, t.solar_state == "strike", S.time)
+		if solar_fx == null or not is_instance_valid(solar_fx):
+			solar_fx = _merge_fx_for(t)
+		if solar_fx == null:
+			continue
+		seen[t] = true
+		if t.solar_state == "strike":
+			solar_fx.set_strike(t, Vector2(t.solar_x, t.solar_y), Game.SOLAR_ZONE_R, true)
+		elif t.solar_state == "charge":
+			solar_fx.set_strike(t, Vector2(t.solar_target_x, t.solar_target_y), Game.SOLAR_ZONE_R, false)
+			solar_fx.set_mark(t, Vector2(t.solar_target_x, t.solar_target_y), Game.SOLAR_ZONE_R, charge)
+		else:
+			solar_fx.clear(t)
+	if solar_fx != null and is_instance_valid(solar_fx):
+		for t in solar_fx.strikes.keys():
+			if not seen.has(t):
+				solar_fx.clear(t)
+		solar_fx.tick(dt * speed)
+
+
+## Glyph Mortar (arcane+mortar): the charge look on the model (GlyphMortarCharge, tower.json "heat_script": the petals
+## open and the barrel glyphs light up one by one as the cooldown runs down) and the board effects (GlyphMortarFX,
+## tower.json "fx": the lobbed rune shell, the impact blast, the rune circle, the echo blast and the glyph marks),
+## drawn by one shared node on top, in game time. The game owns the shell, the timing and the damage.
+var glyph_fx: Node2D = null
+var _glyph_heat := {} # folder -> Script
+func _sync_glyph(S: Run, speed: float, dt: float) -> void:
+	if S == null:
+		return
+	for t: Tower in S.towers:
+		if not t.hybrid or not t.glyph:
+			continue
+		var spec := MergeArt.resolve(t)
+		if spec.is_empty() or not spec.cfg.has("heat_script"):
+			continue
+		var dir := str(spec.glb).get_base_dir()
+		if not _glyph_heat.has(dir):
+			var hp := dir.path_join(str(spec.cfg.get("heat_script", "")))
+			_glyph_heat[dir] = load(hp) if ResourceLoader.exists(hp) else null
+		var v = t.get_meta("view") if t.has_meta("view") else null
+		if _glyph_heat[dir] and v != null and is_instance_valid(v) and v.get("model") != null:
+			var full: float = maxf(0.01, t.rate * S.mod_tower_rate)
+			var charge := clampf(1.0 - t.cd / full, 0.0, 1.0)
+			_glyph_heat[dir].apply(v.model, charge, S.time)
+	for f: Dictionary in S.fx:
+		if not (f.k in ["glyph_shell", "glyph_blast", "glyph_rune", "glyph_echo", "glyph_mark"]) or f.get("_b", false):
+			continue
+		f._b = true
+		var tw: Tower = f.tw
+		if glyph_fx == null or not is_instance_valid(glyph_fx):
+			glyph_fx = _merge_fx_for(tw)
+		if glyph_fx == null:
+			continue
+		var at := Vector2(f.get("x", tw.x), SY(f.get("y", tw.y)))
+		var spec := MergeArt.resolve(tw)
+		if f.k == "glyph_shell":
+			var mz = merge_muzzle(tw)
+			var lob := float(spec.cfg.get("lob_k", 0.4)) if not spec.is_empty() else 0.4
+			glyph_fx.shoot(mz if mz != null else Vector2(tw.x, SY(tw.y) - 40), at, f.flight, f.pw, lob, Vector2(tw.x, SY(tw.y)))
+		elif f.k == "glyph_blast":
+			glyph_fx.blast(at, f.r, f.pw)
+		elif f.k == "glyph_rune":
+			glyph_fx.rune(at, f.r, f.secs)
+		elif f.k == "glyph_echo":
+			glyph_fx.echo(at, f.r, f.pw)
+		elif f.k == "glyph_mark":
+			var e = f.e
+			var where := func():
+				if e == null or e.dead or not S.enemies.has(e):
+					return null
+				return Vector2(e.x, SY(e.y) - 34.0)
+			glyph_fx.mark(where, f.secs)
+	if glyph_fx != null and is_instance_valid(glyph_fx):
+		glyph_fx.tick(dt * speed)
 
 
 ## Every lance tick's sparks (the game's "sparks" fx): they burst off the impact and fly to the enemies they hit.
