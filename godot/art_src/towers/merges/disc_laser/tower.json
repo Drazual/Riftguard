@@ -1,0 +1,35 @@
+{
+	"model": "prism_cutter.glb",
+	"yaw": "Turret",
+	"pitch": "-",
+	"anims": {
+		"idle": "idle",
+		"fire": "fire",
+		"spawn": "spawn",
+		"charge": "charge"
+	},
+	"muzzle": "Muzzle",
+	"buff_point": "BuffPoint",
+	"accent_mask": "prism_cutter_accent_mask.png",
+	"accent_mask_b": "prism_cutter_accent_mask_b.png",
+	"recipe_color": "#FF9ECC",
+	"parents": [
+		"disc",
+		"laser"
+	],
+	"aim": 0.0,
+	"dirs": 16,
+	"idle_frames": 12,
+	"idle_time": 4.0,
+	"fire_time": 1.0,
+	"shot_time": 0.0,
+	"heat_script": "fx/prism_cutter_charge.gd",
+	"fx": "fx/prism_cutter_fx.tscn",
+	"size": 160,
+	"wide": 56,
+	"foot": [
+		80,
+		140
+	],
+	"out": "prism_cutter_3d"
+}
