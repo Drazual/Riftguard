@@ -1342,6 +1342,8 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 					glyph_shell(t, target, d, splash, big, frz, over, oc, aslow)
 				elif t.stormsaw and target is Enemy:
 					stormsaw_throw(t, target, d, frz, aslow)
+				elif t.ripper and target is Enemy:
+					ripper_throw(t, target, d, frz, aslow)
 				elif t.rime and target is Enemy:
 					rime_shard(t, target, d, d / maxf(0.01, mult), splash, big, frz, over, oc, aslow)
 				elif t.star and target is Enemy:
@@ -1352,7 +1354,7 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 			continue
 		if not art and t.beam and not t.lance:
 			line(t.x, t.y, target.x, target.y, Color.WHITE if t.stacks >= t.ramp_max else t.color, 0.22, 2 + t.stacks * 0.2, { tw = t })
-		elif not art and not t.lob and not t.glyph and not t.stormsaw:
+		elif not art and not t.lob and not t.glyph and not t.stormsaw and not t.ripper:
 			line(t.x, t.y, target.x, target.y, t.color, 0.12, 3 if t.hybrid else 2, { tw = t })
 		if t.glyph and not art and target is Enemy:
 			# Glyph Mortar: the lobbed rune shell (it blasts, leaves a rune, and the rune echoes)
@@ -1360,6 +1362,9 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 		elif t.stormsaw and not art and target is Enemy:
 			# Storm Saw: the charged saw is flung; it cuts and zaps the target, ricochets, and comes home
 			stormsaw_throw(t, target, d, frz, aslow)
+		elif t.ripper and not art and target is Enemy:
+			# Rime Ripper: the frozen saw is thrown down a straight line, out to full range and back along it
+			ripper_throw(t, target, d, frz, aslow)
 		elif art and not t.beam and not t.lob and not (target is Dictionary):
 			launch_shot(t.type, t.pos(), target, fire_lead(t), land, t)
 		else:
@@ -1939,6 +1944,73 @@ func stormsaw_home(t: Tower, p: Vector2, pw: float) -> void:
 			return
 		t.saw_away = false
 		fx_add({ k = "saw_catch", tw = t, x = t.x, y = t.y, pw = pw, t = 0.4, quiet = true }))
+
+
+const RIPPER_CHARGE := 2.4 # s per throw (the merged rate is set to this; damage scales with it, then the cap trims it)
+const RIPPER_SPEED := 700.0 # px/s the saw flies (out and back)
+const RIPPER_WIDTH := 20.0 # px: the saw's half-width; an enemy is cut when its body comes within this of the saw's line
+# x the shot per enemy per pass. Every cut chills (Frost's +10% from towers, for the slow's duration, longer than a throw
+# cycle), so in steady play both cuts land on a chilled enemy: 2 x 0.5 / 1.1 x 1.1 = one shot per enemy per throw.
+# (The very first cut on a fresh enemy is unchilled: that throw deals 0.95 of a shot.)
+const RIPPER_OUT := 0.5 / (1.0 + FROST_CHILL)
+const RIPPER_BACK := 0.5 / (1.0 + FROST_CHILL)
+const RIPPER_SLOW := 0.35 # the least slow each cut applies (the Frost Pylon's own, larger, slow carries over)
+const RIPPER_SLOW_DUR := 2.0 # s, the least slow duration
+const RIPPER_TRADE := 1.0 # x the capped damage
+
+
+## Throws the frozen saw at e: a straight line from the tower toward where e will be, out to the tower's full range.
+## d is the shot: each enemy the line crosses takes RIPPER_OUT of it going out and RIPPER_BACK coming back.
+func ripper_throw(t: Tower, e: Enemy, d: float, frz: bool, aslow: float) -> void:
+	if t.ripper_away:
+		return # one saw: it is still out
+	var o := t.pos()
+	var secs := o.distance_to(e.pos()) / RIPPER_SPEED
+	var lead := 0.0 if e.dead or e.stun_t > 0 or e.blocked else e.speed * (1 - e.slow) * secs
+	var p := pos_at(minf(S.map.path_len, e.d + lead), e.lane)
+	var dir := (p - o).normalized() if p.distance_to(o) > 1.0 else Vector2.RIGHT
+	var length := maxf(t_range(t), o.distance_to(p))
+	t.ripper_away = true
+	t.ripper_cuts = 0
+	t.hit_at = p
+	t.ripper_saw = { x0 = o.x, y0 = o.y, dx = dir.x, dy = dir.y, len = length, s = 0.0, back = false, hit = {}, d = d, frz = frz,
+		aslow = aslow, pw = ion_power(d) }
+	fx_add({ k = "rime_throw", tw = t, x0 = o.x, y0 = o.y, x = o.x + dir.x * length, y = o.y + dir.y * length,
+		secs = length / RIPPER_SPEED, t = 2.0 * length / RIPPER_SPEED + 0.1, quiet = true })
+
+
+## The thrown saws: each slides along its line (out, then back), cutting every real enemy it passes once per pass.
+func move_ripper(dt: float) -> void:
+	for t: Tower in S.towers:
+		if not t.ripper or t.ripper_saw.is_empty():
+			continue
+		var rs: Dictionary = t.ripper_saw
+		var s0: float = rs.s
+		var s1: float = maxf(0.0, s0 - RIPPER_SPEED * dt) if rs.back else minf(rs.len, s0 + RIPPER_SPEED * dt)
+		rs.s = s1
+		var z := { x1 = rs.x0 + rs.dx * s0, y1 = rs.y0 + rs.dy * s0, x2 = rs.x0 + rs.dx * s1, y2 = rs.y0 + rs.dy * s1 }
+		var cuts: Array = []
+		for e: Enemy in S.enemies:
+			if e.dead or e.fake or rs.hit.has(e):
+				continue
+			if seg_dist(e.x, e.y, z) <= RIPPER_WIDTH + e.r:
+				cuts.append(e)
+		# nearer the saw's start of this step first
+		cuts.sort_custom(func(a, b): return hyp(a.x - z.x1, a.y - z.y1) < hyp(b.x - z.x1, b.y - z.y1))
+		for e: Enemy in cuts:
+			rs.hit[e] = true
+			t.ripper_cuts += 1
+			t.hit_at = e.pos()
+			apply_hit(t, e, rs.d * (RIPPER_BACK if rs.back else RIPPER_OUT), rs.frz and t.ripper_cuts == 1, rs.aslow)
+			slow_enemy(e, maxf(t.slow, RIPPER_SLOW), maxf(t.slow_dur, RIPPER_SLOW_DUR))
+			fx_add({ k = "rime_cut", tw = t, e = e, x = e.x, y = e.y, sx = z.x2, sy = z.y2, back = rs.back, pw = rs.pw, t = 0.5, quiet = true })
+		if not rs.back and s1 >= rs.len - 0.01:
+			rs.back = true
+			rs.hit = {} # a fresh pass: everything on the line is cut again on the way back
+		elif rs.back and s1 <= 0.0:
+			t.ripper_saw = {}
+			t.ripper_away = false
+			fx_add({ k = "rime_catch", tw = t, x = t.x, y = t.y, pw = rs.pw, t = 0.4, quiet = true })
 
 
 ## Starts the snow wave from d0 on lane: it rolls back toward spawn (on every lane once it's behind the point where
@@ -4796,6 +4868,7 @@ func update(dt: float) -> void:
 	move_shots(dt)
 	S.shells = S.shells.filter(func(sh): return not sh.done)
 	move_discs(dt)
+	move_ripper(dt)
 	_towers_step(h, dt)
 	# Gold Rush coins: the hero picks them up, and any left after 3s collect themselves
 	for c in S.coins:
@@ -5429,6 +5502,8 @@ func _towers_step(h: Hero, dt: float) -> void:
 			continue
 		if t.stormsaw and t.saw_away:
 			continue # the next throw waits for the saw to come home
+		if t.ripper and t.ripper_away:
+			continue # Rime Ripper: the next throw waits for the saw to come home
 		if t.type == "anvil":
 			# the hammer winds up, and the slam lands on the animation's impact frame
 			if in_range(t.x, t.y, t_range(t)).size():
@@ -6585,6 +6660,14 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.stormsaw = true
 		m.rate *= SAW_RATE
 		m.dmg *= SAW_RATE # a slower, heavier shot: the same DPS (the cap below trims it to 1x)
+	# Rime Ripper: a charge (frost crystals grow along the teeth), then a frozen saw thrown down a line and back along it
+	if not m.is_super and m.type == "disc+frost":
+		m.ripper = true
+		var rk := RIPPER_CHARGE / maxf(0.01, m.rate)
+		m.rate *= rk
+		m.dmg *= rk # a slower, heavier shot: the same DPS (the cap below trims it to 1x)
+		m.slow = maxf(m.slow, RIPPER_SLOW)
+		m.slow_dur = maxf(m.slow_dur, RIPPER_SLOW_DUR)
 	if not m.is_super and m.type == "arcane+laser":
 		m.beam = true
 		m.lance = true
@@ -6647,6 +6730,8 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.dmg *= GLYPH_TRADE
 	if m.stormsaw:
 		m.dmg *= SAW_TRADE
+	if m.ripper:
+		m.dmg *= RIPPER_TRADE
 	if m.torch:
 		m.dmg *= TORCH_TRADE
 	if m.cryo_lance:
@@ -6700,6 +6785,35 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.brittle = 0.0 # Searing Path's damage-taken amp
 		m.static_amp = 0.0 # Static Charge's amp
 		m.multi = 0.0 # one saw at a time
+	if m.ripper:
+		# the out-and-back cut (and its slow) is the whole design: the parents' chain jumps, splash, burn, hex, extra amps
+		# and bonus-damage traits the DPS cap never counted would land twice on everything on the line
+		m.chain = 0.0
+		m.chain_blast = 0.0
+		m.splash = 0.0
+		m.echo = 0.0
+		m.cluster = 0.0
+		m.mark = 0.0
+		m.burn = 0.0
+		m.ramp = 0.0
+		m.orbital = 0.0
+		m.surge = 0.0
+		m.nova = 0.0
+		m.storm = 0.0
+		m.overload = 0.0
+		m.pierce = 0.0
+		m.hex = 0.0
+		m.hex_nova = 0.0
+		m.brittle = 0.0 # Searing Path's damage-taken amp
+		m.static_amp = 0.0
+		m.multi = 0.0 # one saw at a time
+		m.shatter = 0.0 # Frost's Shatter: bonus damage on frozen enemies (the outward cut can freeze, the return would cash it)
+		m.crush = 0.0
+		m.execute = 0.0
+		m.frostfire = 0.0 # Frostfire: burns on slowed enemies (every return cut lands on a slowed enemy)
+		m.shred = 0.0 # armor shred: a damage amp the cap never saw
+		m.sunder = 0.0
+		m.death_blast = 0.0
 	if m.cryo_lance:
 		# The Cryo Lance's beam holds one enemy (its own jump comes at full chill), and the parent's chain is a beam that
 		# jumps to more enemies: drop it, and the parent's splash, so its damage stays a support tower's against the cap.
