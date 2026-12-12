@@ -784,6 +784,7 @@ func _sync_merges(S: Run, speed: float, dt: float) -> void:
 	_sync_glyph(S, speed, dt)
 	_sync_stormsaw(S, speed, dt)
 	_sync_ripper(S, speed, dt)
+	_sync_cutter(S, speed, dt)
 	_sync_rime(S, speed, dt)
 	_sync_star(S, speed, dt)
 	_sync_torch(S, speed, dt)
@@ -1157,6 +1158,90 @@ func _sync_ripper(S: Run, speed: float, dt: float) -> void:
 			ripper_fx.catch(mount, f.pw)
 	if ripper_fx != null and is_instance_valid(ripper_fx):
 		ripper_fx.tick(dt * speed)
+
+
+## Prism Cutter (disc+laser): the charge look on the model (PrismCutterCharge, tower.json "heat_script": a saw of laser
+## light forms in the open between the yoke's arms, grows, spins up and brightens, a flare at each launch) and the
+## board effects (PrismCutterFX, tower.json "fx": each launched saw is a saw of laser light drawn with the Sawblade's own
+## tooth outline, growing and brightening with its ramp, with a spectrum halo, a light trail and, after its first target,
+## a life ring; the charge glints, the launch flash, the cut sparks, the retarget blink and the fade burst), drawn by one
+## shared node on top, in game time. The game owns the saws, their homing, cuts, ramp, size and lifetimes
+## (Game.cutter_launch / move_cutter).
+var cutter_fx: Node2D = null
+var _cutter_heat := {} # folder -> Script
+func _sync_cutter(S: Run, speed: float, dt: float) -> void:
+	if S == null:
+		return
+	var seen := {}
+	for t: Tower in S.towers:
+		if not t.hybrid or not t.cutter:
+			continue
+		var spec := MergeArt.resolve(t)
+		if spec.is_empty():
+			continue
+		var dir := str(spec.glb).get_base_dir()
+		if not _cutter_heat.has(dir):
+			var hp := dir.path_join(str(spec.cfg.get("heat_script", "")))
+			_cutter_heat[dir] = load(hp) if ResourceLoader.exists(hp) else null
+		var v = t.get_meta("view") if t.has_meta("view") else null
+		var live: bool = v != null and is_instance_valid(v) and v.get("model") != null
+		var full_rate: float = maxf(0.01, t.rate * S.mod_tower_rate)
+		var full: bool = game != null and t.cutter_saws.size() >= game.cutter_max(t) # every saw it may have is out: it can't launch
+		var charge := 0.0 if full else clampf(1.0 - t.cd / full_rate, 0.0, 1.0)
+		if _cutter_heat[dir] and live:
+			_cutter_heat[dir].apply(v.model, charge, S.time, full)
+		if cutter_fx == null or not is_instance_valid(cutter_fx):
+			cutter_fx = _merge_fx_for(t)
+		if cutter_fx == null:
+			continue
+		var mount = merge_point(t, "Core") # the saw charges (and leaves from) the middle of the yoke
+		if mount == null:
+			mount = Vector2(t.x, SY(t.y) - 40)
+		if live:
+			var hub = mount
+			var top = merge_point(t, "SawRimF")
+			var side = merge_point(t, "SawRimR")
+			if hub != null and top != null and side != null:
+				seen[t] = true
+				cutter_fx.charge(t, hub, side - hub, top - hub, charge, full, S.time) # the saw's two rim radii, as drawn
+		for sw: Dictionary in t.cutter_saws:
+			if sw.fade > 0.0:
+				continue
+			var at := Vector2(sw.x, SY(sw.y) - 16.0) # knee height, over the enemies' bodies
+			# it leaves from the saw's centre on the model: blend from the mount over the first 50 px
+			var d0 := Vector2(sw.x, sw.y).distance_to(t.pos())
+			if sw.age < 0.6:
+				at += (mount - Vector2(t.x, SY(t.y) - 16.0)) * (1.0 - clampf(d0 / 50.0, 0.0, 1.0))
+			var ramp := (float(sw.mul) - 1.0) / maxf(0.01, Game.CUTTER_RAMP_MAX - 1.0)
+			cutter_fx.saw("%d:%d" % [t.get_instance_id(), sw.id], at, float(sw.size), ramp, bool(sw.on), not sw.first,
+				float(sw.life) - float(sw.age), float(sw.pw))
+	if cutter_fx != null and is_instance_valid(cutter_fx):
+		for k in cutter_fx.charges.keys():
+			if not seen.has(k):
+				cutter_fx.clear(k)
+	for f: Dictionary in S.fx:
+		if not (f.k in ["cutter_launch", "cutter_cut", "cutter_retarget", "cutter_fade"]) or f.get("_b", false):
+			continue
+		f._b = true
+		var tw: Tower = f.tw
+		if cutter_fx == null or not is_instance_valid(cutter_fx):
+			cutter_fx = _merge_fx_for(tw)
+		if cutter_fx == null:
+			continue
+		if f.k == "cutter_launch":
+			var mount = merge_point(tw, "Core")
+			if mount == null:
+				mount = Vector2(tw.x, SY(tw.y) - 40)
+			cutter_fx.launch(mount, f.pw)
+		elif f.k == "cutter_cut":
+			var rr := (float(f.mul) - 1.0) / maxf(0.01, Game.CUTTER_RAMP_MAX - 1.0)
+			cutter_fx.cut(Vector2(f.x, SY(f.y) - 16.0), rr, float(f.size), f.pw)
+		elif f.k == "cutter_retarget":
+			cutter_fx.retarget(Vector2(f.x, SY(f.y) - 16.0))
+		elif f.k == "cutter_fade":
+			cutter_fx.fade(Vector2(f.x, SY(f.y) - 16.0), float(f.size), f.pw)
+	if cutter_fx != null and is_instance_valid(cutter_fx):
+		cutter_fx.tick(dt * speed)
 
 
 ## Every lance tick's sparks (the game's "sparks" fx): they burst off the impact and fly to the enemies they hit.

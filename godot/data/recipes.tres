@@ -283,9 +283,9 @@ desc = "Grows frost crystals on its saw, then throws it straight down a line to 
 [sub_resource type="Resource" id="Resource_disc4"]
 script = ExtResource("1_qr0rf")
 key = "disc+laser"
-name = "Laser Lathe"
+name = "Prism Cutter"
 color = Color(1, 0.62, 0.8, 1)
-desc = "A spinning cutting beam that heats up on its target and slices the enemies behind it."
+desc = "Charges a saw of laser light in its yoke and launches it: big light saws that home in on an enemy and keep cutting it, harder and bigger with every consecutive cut. Razor Disc edges with the Prism Laser's focus."
 
 [sub_resource type="Resource" id="Resource_disc5"]
 script = ExtResource("1_qr0rf")
