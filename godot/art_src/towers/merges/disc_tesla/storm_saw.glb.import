@@ -1,0 +1,28 @@
+[remap]
+
+importer="scene"
+importer_version=1
+type="PackedScene"
+
+[params]
+
+nodes/root_name="StormSaw"
+meshes/ensure_tangents=true
+meshes/generate_lods=true
+meshes/create_shadow_meshes=true
+animation/import=true
+animation/fps=60
+animation/trimming=false
+animation/remove_immutable_tracks=false
+animation/import_rest_as_RESET=false
+_subresources={
+"animations": {
+"idle": {"settings/loop_mode": 1},
+"fire": {"settings/loop_mode": 1},
+"spawn": {"settings/loop_mode": 0},
+"charge": {"settings/loop_mode": 0}
+},
+"nodes": {
+"PATH:AnimationPlayer": {"import_tracks/position": 0, "import_tracks/rotation": 0, "import_tracks/scale": 0}
+}
+}

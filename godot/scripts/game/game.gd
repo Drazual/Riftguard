@@ -1340,6 +1340,8 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 					ava_boulder(t, target, d, splash, big, frz, over, oc, aslow)
 				elif t.glyph and target is Enemy:
 					glyph_shell(t, target, d, splash, big, frz, over, oc, aslow)
+				elif t.stormsaw and target is Enemy:
+					stormsaw_throw(t, target, d, frz, aslow)
 				elif t.rime and target is Enemy:
 					rime_shard(t, target, d, d / maxf(0.01, mult), splash, big, frz, over, oc, aslow)
 				elif t.star and target is Enemy:
@@ -1350,11 +1352,14 @@ func fire(t: Tower, targets: Array, mult := 1.0) -> void:
 			continue
 		if not art and t.beam and not t.lance:
 			line(t.x, t.y, target.x, target.y, Color.WHITE if t.stacks >= t.ramp_max else t.color, 0.22, 2 + t.stacks * 0.2, { tw = t })
-		elif not art and not t.lob and not t.glyph:
+		elif not art and not t.lob and not t.glyph and not t.stormsaw:
 			line(t.x, t.y, target.x, target.y, t.color, 0.12, 3 if t.hybrid else 2, { tw = t })
 		if t.glyph and not art and target is Enemy:
 			# Glyph Mortar: the lobbed rune shell (it blasts, leaves a rune, and the rune echoes)
 			glyph_shell(t, target, d, splash, big, frz, over, oc, aslow)
+		elif t.stormsaw and not art and target is Enemy:
+			# Storm Saw: the charged saw is flung; it cuts and zaps the target, ricochets, and comes home
+			stormsaw_throw(t, target, d, frz, aslow)
 		elif art and not t.beam and not t.lob and not (target is Dictionary):
 			launch_shot(t.type, t.pos(), target, fire_lead(t), land, t)
 		else:
@@ -1837,6 +1842,103 @@ func ava_boulder(t: Tower, e: Enemy, d: float, splash: float, big: bool, frz: bo
 		fx_add({ k = "ava_shatter", tw = t, x = p.x, y = p.y, r = splash, pw = pw, t = 0.6, quiet = true })
 		ava_wave(t, d0, lane, pw)
 		do_shake(0.006, 140))
+
+
+## Storm Saw (disc+tesla): the Sawblade disc hovers inside a ring of Tesla posts. While it charges (over its cooldown, drawn
+## on the model by StormSawCharge and on the board by StormSawFX) the disc spins faster, the posts lean in and arcs from the
+## post TIPS crawl onto the blade until it glows. Then the saw is flung: it cuts the target (SAW_CUT of the shot) and takes a
+## short zap (SAW_ZAP, SAW_ZAP_DELAY later), ricochets to the nearest enemy it has not cut yet (within SAW_REACH, SAW_BOUNCES
+## times), and after the last one flies back to its mount. Every hit lands on a real enemy (a target cut down on the way is
+## swapped for the nearest fresh one; with none left the saw goes home). Each enemy is cut at most once per throw, so one
+## enemy takes one shot per cooldown, exactly like any merge, and a crowd of up to SAW_BOUNCES + 1 shares the throw.
+## The tower waits for the saw to be home before the next throw. It charges longer than a plain merge (SAW_RATE) so the
+## charge-up shows and the saw has time to come back; SAW_TRADE trims the capped damage a little.
+## The parents' chain, splash, burn, hex, brittle, static, ramp, orbital, surge, nova, storm, overload, pierce, echo, cluster,
+## mark and multi are stripped: the DPS cap never counted them, and the bounces are the whole design.
+## SUGGESTED tuning: everything below, and "saw_speed" / "shot_time" in tower.json.
+const SAW_RATE := 3.0 # x the merged rate (a long charge: the disc spins up, the arcs crawl on)
+const SAW_BOUNCES := 4 # ricochets after the first cut (so up to 5 enemies per throw)
+const SAW_REACH := 150.0 # px the saw can ricochet from one enemy to the next
+const SAW_SPEED := 1100.0 # px/s the saw flies
+const SAW_MIN_LEG := 0.07 # s, the shortest flight between two enemies
+const SAW_CUT := 0.7 # x the shot as the cut
+const SAW_ZAP := 0.3 # x the shot as the short zap that follows the cut
+const SAW_ZAP_DELAY := 0.12 # s the saw bites in before the zap
+const SAW_TRADE := 1.0 # x the capped damage
+
+
+## Throws the saw at e (the tower's target): d is the shot (the cut and the zap are shares of it).
+func stormsaw_throw(t: Tower, e: Enemy, d: float, frz: bool, aslow: float) -> void:
+	t.saw_away = true
+	t.saw_hits = 0
+	t.hit_at = e.pos()
+	stormsaw_leg(t, null, e, d, frz, aslow, {}, SAW_BOUNCES, ion_power(d))
+
+
+## One flight of the saw from `from` (game coords; null = the mount) to enemy e, then the cut, the zap and the next flight.
+func stormsaw_leg(t: Tower, from, e: Enemy, d: float, frz: bool, aslow: float, hit: Dictionary, left: int, pw: float) -> void:
+	var origin: Vector2 = from if from is Vector2 else t.pos()
+	var secs := maxf(SAW_MIN_LEG, origin.distance_to(e.pos()) / SAW_SPEED)
+	var lead := 0.0 if e.dead or e.stun_t > 0 or e.blocked else e.speed * (1 - e.slow) * secs
+	var p := pos_at(minf(S.map.path_len, e.d + lead), e.lane)
+	secs = maxf(SAW_MIN_LEG, origin.distance_to(p) / SAW_SPEED)
+	fx_add({ k = "saw_leg", tw = t, mount = from == null, x0 = origin.x, y0 = origin.y, x = p.x, y = p.y, secs = secs, pw = pw, t = secs + 0.05, quiet = true })
+	later(secs, func():
+		if not S.towers.has(t):
+			return
+		var tgt: Enemy = e
+		if tgt.dead or tgt.fake or not S.enemies.has(tgt) or hit.has(tgt):
+			# cut down on the way: the nearest fresh enemy to where the saw is takes its place; none left, it goes home
+			tgt = stormsaw_next(p, hit)
+			if tgt == null:
+				stormsaw_home(t, p, pw)
+			else:
+				stormsaw_leg(t, p, tgt, d, frz, aslow, hit, left, pw)
+			return
+		hit[tgt] = true
+		t.saw_hits += 1
+		var at := tgt.pos()
+		t.hit_at = at
+		apply_hit(t, tgt, d * SAW_CUT, frz and t.saw_hits == 1, aslow)
+		fx_add({ k = "saw_hit", tw = t, e = tgt, x = at.x, y = at.y, pw = pw, t = 0.5, quiet = true })
+		do_shake(0.002, 60)
+		later(SAW_ZAP_DELAY, func():
+			if not S.towers.has(t):
+				return
+			var here := tgt.pos()
+			if not tgt.dead:
+				apply_hit(t, tgt, d * SAW_ZAP, false, aslow)
+			fx_add({ k = "saw_zap", tw = t, e = tgt, x = here.x, y = here.y, pw = pw, t = 0.5, quiet = true })
+			var nxt: Enemy = stormsaw_next(here, hit) if left > 0 else null
+			if nxt == null:
+				stormsaw_home(t, here, pw)
+			else:
+				stormsaw_leg(t, here, nxt, d, frz, aslow, hit, left - 1, pw)))
+
+
+## The nearest living, real enemy within SAW_REACH of p that this throw has not cut yet (null: none).
+func stormsaw_next(p: Vector2, hit: Dictionary) -> Enemy:
+	var best: Enemy = null
+	var bd := 1e9
+	for o in in_range(p.x, p.y, SAW_REACH):
+		if o.dead or o.fake or hit.has(o):
+			continue
+		var dd := hyp(o.x - p.x, o.y - p.y)
+		if dd < bd:
+			bd = dd
+			best = o
+	return best
+
+
+## The saw flies back from p to its mount; the tower may throw again once it is home.
+func stormsaw_home(t: Tower, p: Vector2, pw: float) -> void:
+	var secs := maxf(0.12, p.distance_to(t.pos()) / SAW_SPEED)
+	fx_add({ k = "saw_leg", tw = t, mount = false, home = true, x0 = p.x, y0 = p.y, x = t.x, y = t.y, secs = secs, pw = pw, t = secs + 0.05, quiet = true })
+	later(secs, func():
+		if not S.towers.has(t):
+			return
+		t.saw_away = false
+		fx_add({ k = "saw_catch", tw = t, x = t.x, y = t.y, pw = pw, t = 0.4, quiet = true }))
 
 
 ## Starts the snow wave from d0 on lane: it rolls back toward spawn (on every lane once it's behind the point where
@@ -5325,6 +5427,8 @@ func _towers_step(h: Hero, dt: float) -> void:
 		t.cd -= dt * spd
 		if t.cd > 0:
 			continue
+		if t.stormsaw and t.saw_away:
+			continue # the next throw waits for the saw to come home
 		if t.type == "anvil":
 			# the hammer winds up, and the slam lands on the animation's impact frame
 			if in_range(t.x, t.y, t_range(t)).size():
@@ -6476,6 +6580,11 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.glyph = true
 		m.rate *= GLYPH_RATE
 		m.splash = maxf(m.splash, GLYPH_SPLASH)
+	# Storm Saw: a long charge (the disc spins up, arcs crawl onto it), then a saw that ricochets from enemy to enemy
+	if not m.is_super and m.type == "disc+tesla":
+		m.stormsaw = true
+		m.rate *= SAW_RATE
+		m.dmg *= SAW_RATE # a slower, heavier shot: the same DPS (the cap below trims it to 1x)
 	if not m.is_super and m.type == "arcane+laser":
 		m.beam = true
 		m.lance = true
@@ -6536,6 +6645,8 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.dmg *= AVA_TRADE
 	if m.glyph:
 		m.dmg *= GLYPH_TRADE
+	if m.stormsaw:
+		m.dmg *= SAW_TRADE
 	if m.torch:
 		m.dmg *= TORCH_TRADE
 	if m.cryo_lance:
@@ -6567,6 +6678,28 @@ func try_merge(a: Tower, b: Tower) -> void:
 		m.pierce = 0.0
 		m.hex = 0.0 # Arcane's Hex pulses the damage an enemy has taken onto its neighbours every second: that feeds on itself in a crowd
 		m.hex_nova = 0.0
+	if m.stormsaw:
+		# the cut and the zap on each ricochet are the whole design: the parents' chain jumps, splash, burn, hex, extra
+		# amps and bonus hits the DPS cap never counted would stack on every bounce (see GLYPH above for what that does)
+		m.chain = 0.0
+		m.chain_blast = 0.0
+		m.splash = 0.0
+		m.echo = 0.0
+		m.cluster = 0.0
+		m.mark = 0.0
+		m.burn = 0.0
+		m.ramp = 0.0
+		m.orbital = 0.0
+		m.surge = 0.0
+		m.nova = 0.0
+		m.storm = 0.0
+		m.overload = 0.0
+		m.pierce = 0.0
+		m.hex = 0.0
+		m.hex_nova = 0.0
+		m.brittle = 0.0 # Searing Path's damage-taken amp
+		m.static_amp = 0.0 # Static Charge's amp
+		m.multi = 0.0 # one saw at a time
 	if m.cryo_lance:
 		# The Cryo Lance's beam holds one enemy (its own jump comes at full chill), and the parent's chain is a beam that
 		# jumps to more enemies: drop it, and the parent's splash, so its damage stays a support tower's against the cap.

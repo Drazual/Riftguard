@@ -306,7 +306,7 @@ script = ExtResource("1_qr0rf")
 key = "disc+tesla"
 name = "Storm Saw"
 color = Color(0.6, 1, 0.92, 1)
-desc = "Charged blades whose cuts arc lightning from enemy to enemy."
+desc = "A charged saw that ricochets from enemy to enemy, cutting and zapping each, then flies home."
 
 [resource]
 script = ExtResource("2_gi7il")

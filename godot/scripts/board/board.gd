@@ -782,6 +782,7 @@ func _sync_merges(S: Run, speed: float, dt: float) -> void:
 	_sync_thunder(S, speed, dt)
 	_sync_avalanche(S, speed, dt)
 	_sync_glyph(S, speed, dt)
+	_sync_stormsaw(S, speed, dt)
 	_sync_rime(S, speed, dt)
 	_sync_star(S, speed, dt)
 	_sync_torch(S, speed, dt)
@@ -1002,6 +1003,77 @@ func _sync_glyph(S: Run, speed: float, dt: float) -> void:
 			glyph_fx.mark(where, f.secs)
 	if glyph_fx != null and is_instance_valid(glyph_fx):
 		glyph_fx.tick(dt * speed)
+
+
+## Storm Saw (disc+tesla): the charge look on the model (StormSawCharge, tower.json "heat_script": the disc spins up, the posts
+## lean in, the disc is hidden while the saw is out) and the board effects (StormSawFX, tower.json "fx": arcs from the post
+## TIPS crawling onto the blade, the flying saw, the cuts, the zaps, the catch), drawn by one shared node on top, in game
+## time. The game owns the throw, the ricochets, the timing and the damage.
+var saw_fx: Node2D = null
+var _saw_heat := {} # folder -> Script
+func _sync_stormsaw(S: Run, speed: float, dt: float) -> void:
+	if S == null:
+		return
+	var seen := {}
+	for t: Tower in S.towers:
+		if not t.hybrid or not t.stormsaw:
+			continue
+		var spec := MergeArt.resolve(t)
+		if spec.is_empty():
+			continue
+		var dir := str(spec.glb).get_base_dir()
+		if not _saw_heat.has(dir):
+			var hp := dir.path_join(str(spec.cfg.get("heat_script", "")))
+			_saw_heat[dir] = load(hp) if ResourceLoader.exists(hp) else null
+		var v = t.get_meta("view") if t.has_meta("view") else null
+		var live: bool = v != null and is_instance_valid(v) and v.get("model") != null
+		var full: float = maxf(0.01, t.rate * S.mod_tower_rate)
+		var charge := 0.0 if t.saw_away else clampf(1.0 - t.cd / full, 0.0, 1.0)
+		if _saw_heat[dir] and live:
+			_saw_heat[dir].apply(v.model, charge, S.time, t.saw_away)
+		if live and (saw_fx == null or not is_instance_valid(saw_fx)):
+			saw_fx = _merge_fx_for(t)
+		if live and saw_fx != null:
+			var hub = merge_point(t, "Muzzle")
+			var front = merge_point(t, "SawRim")
+			var side = merge_point(t, "SawRimR")
+			var tips := []
+			for k in 4:
+				var tp = merge_point(t, "ProngTip%d" % k)
+				if tp != null:
+					tips.append(tp)
+			if hub != null and front != null and side != null and tips.size() == 4:
+				seen[t] = true
+				saw_fx.charge(t, tips, hub, absf(side.x - hub.x), absf(front.y - hub.y), charge, t.saw_away, S.time)
+	if saw_fx != null and is_instance_valid(saw_fx):
+		for k in saw_fx.charges.keys():
+			if not seen.has(k):
+				saw_fx.clear(k)
+	for f: Dictionary in S.fx:
+		if not (f.k in ["saw_leg", "saw_hit", "saw_zap", "saw_catch"]) or f.get("_b", false):
+			continue
+		f._b = true
+		var tw: Tower = f.tw
+		if saw_fx == null or not is_instance_valid(saw_fx):
+			saw_fx = _merge_fx_for(tw)
+		if saw_fx == null:
+			continue
+		var mount = merge_muzzle(tw)
+		if mount == null:
+			mount = Vector2(tw.x, SY(tw.y) - 40)
+		var at := Vector2(f.get("x", tw.x), SY(f.get("y", tw.y)) - 14.0) # enemies' bodies, not their feet
+		if f.k == "saw_leg":
+			var a: Vector2 = mount if f.get("mount", false) else Vector2(f.x0, SY(f.y0) - 14.0)
+			var home: bool = f.get("home", false)
+			saw_fx.leg(a, mount if home else at, f.secs, f.pw, home)
+		elif f.k == "saw_hit":
+			saw_fx.hit(at, f.pw)
+		elif f.k == "saw_zap":
+			saw_fx.zap(at, f.pw)
+		elif f.k == "saw_catch":
+			saw_fx.catch(mount, f.pw)
+	if saw_fx != null and is_instance_valid(saw_fx):
+		saw_fx.tick(dt * speed)
 
 
 ## Every lance tick's sparks (the game's "sparks" fx): they burst off the impact and fly to the enemies they hit.
